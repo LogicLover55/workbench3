@@ -14,6 +14,8 @@ export function createPageLoader(state) {
     if (!request || (!force && cache.has(key))) {
       state.data = request ? cache.get(key) : {};
       state.loading = false;
+      // 服务端可能把越界页码调回最后一页，缓存命中时也要应用同一份分页信息。
+      if (request && onLoaded) onLoaded(state.data);
       return;
     }
     state.loading = true;

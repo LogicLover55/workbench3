@@ -74,8 +74,17 @@
   --wb-gap: 8px;
   --wb-pad-x: 24px;
   --wb-pad-y: 18px;
+  --wb-btn-padding: 5px 12px;
+  --wb-btn-disabled-opacity: .45;
+  --wb-badge-padding: 1px 8px;
+  --wb-inline-tag-padding: 0 5px;
+  --wb-inline-tag-radius: 3px;
+  --wb-empty-padding: 28px;
   --wb-cell-px: 12px;
   --wb-cell-py: 9px;
+  /* 全页紧凑模式与抽屉、明细表共用，独立于页面边距。 */
+  --wb-cell-compact-px: 8px;
+  --wb-cell-compact-py: 5px;
   --wb-step-w: 22px;
   --wb-step-h: 4px;
   /* 2026-12-05：弹窗遮罩与投影（原先 base.css 里写死 rgba，违反"颜色只在主题文件"） */
@@ -85,8 +94,8 @@
 /* 两档密度：紧凑 / 舒适（html[data-density]，本地保存） */
 html[data-density="compact"] {
   --wb-font-size: 12px;
-  --wb-cell-py: 5px;
-  --wb-cell-px: 8px;
+  --wb-cell-py: var(--wb-cell-compact-py);
+  --wb-cell-px: var(--wb-cell-compact-px);
   --wb-pad-y: 12px;
   --wb-pad-x: 16px;
   --wb-lead-size: 34px;
