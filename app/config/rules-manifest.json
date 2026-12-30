@@ -89,9 +89,10 @@
         "tests/rules/statusViews.test.js",
         "tests/frontend/statusPresentation.test.js",
         "tests/rules/config.test.js",
-        "tests/rules/financeBoard.test.js"
+        "tests/rules/financeBoard.test.js",
+        "tests/rules/verdict.test.js"
       ],
-      "note": "closed/not_applicable/no_action 的 group=done（前端「需处理」统一守卫与后端 workbench/p4 聚合据此判定）；exemptStates=免票免流程状态"
+      "note": "closed/not_applicable/no_action 的 group=done（前端「需处理」统一守卫与后端 workbench/p4 聚合据此判定）；exemptStates=免票免流程状态；verdict 小节（issue #26，2026-12-30）= 需处理/已终结/阻断/不可判定 的单一投影（domain/rules/verdict.js 读取，groupVerdict/blockingFlagCodes/chainBlockVerdict）"
     },
     {
       "key": "closure",

@@ -31,6 +31,7 @@ const VALIDATE_P2 = [
   oa.p2ProjectResolve,
   oa.p2StatusExempt,
   oa.p2VoucherTodo,
+  oa.p2Verdict,
   oa.p2Identity,
   oa.p2OaInterest,
   oa.p2OaFlowLayout,
