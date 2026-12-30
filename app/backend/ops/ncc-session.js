@@ -31,7 +31,7 @@ const { spawn } = require('node:child_process');
 const STALE_HOURS = 8;                 // 与 2.1 nccSessionService.STALE_HOURS 一致
 const DEFAULT_TIMEOUT_MS = 30000;      // 2.1 是 180000（命令行场景）
 const LOG_TAIL = 1200;
-const DEFAULT_BOOK = () => { try { return require('../app/queries/configView').defaultBook() || 'proj_a'; } catch (e) { return 'proj_a'; } };
+const { defaultBook } = require('../domain/rules/bookScope');
 
 let _running = null;                   // 进程级互斥：正在跑的那一次
 
@@ -95,7 +95,12 @@ function pkOf(book) {
  * @param {{book?:string, timeoutMs?:number}} opt
  */
 function refresh(opt = {}) {
-  const book = opt.book || DEFAULT_BOOK();
+  let book = opt.book;
+  if (!book) {
+    try { book = defaultBook(require('../app/config').load().books); }
+    catch (e) { return Promise.resolve({ ok: false, ms: 0, reason: e.message }); }
+    if (!book) return Promise.resolve({ ok: false, ms: 0, reason: '没有启用的默认账簿' });
+  }
   const timeoutMs = Number(opt.timeoutMs) > 0 ? Number(opt.timeoutMs) : DEFAULT_TIMEOUT_MS;
 
   if (_running) {

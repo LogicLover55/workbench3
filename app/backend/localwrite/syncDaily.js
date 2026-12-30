@@ -226,6 +226,11 @@ function startRun(sourceSystem, fetchType, { rangeStart = null, rangeEnd = null 
   return withWriteTx(db => {
     const swept = sweepStaleRuns(db);
     if (swept) console.log(`[wb3 sync] 关闭 ${swept} 条超时未收尾的 fetch_run`);
+    if (sourceSystem === 'oa' && fetchType === 'done_list' &&
+        db.prepare("SELECT 1 FROM fetch_run WHERE source_system=? AND fetch_type=? AND status='running' LIMIT 1")
+          .get(sourceSystem, fetchType)) {
+      throw err('SYNC_BUSY', '已有 OA 快照抓取正在进行，本次未启动');
+    }
     return Number(db.prepare(`INSERT INTO fetch_run
       (source_system,fetch_type,range_start,range_end,status,started_at) VALUES (?,?,?,?, 'running', ?)`)
       .run(sourceSystem, fetchType, rangeStart, rangeEnd, now()).lastInsertRowid);
@@ -416,11 +421,21 @@ function normalizeYishuiRows(rows) {
   const stats = { input: rows.length, dupSource: 0, noInvNo: 0, groups: 0, dateConflict: 0, noKeepNoT0: 0, amountLikeNo: 0 };
   const warnings = [];
   const seen = new Set();
+  const owners = new Map();
   const lines = [];
   const groups = new Map();
   for (const raw of rows) {
     const rec = normalizeYishuiRow(raw);
     if (!rec.invNo) { stats.noInvNo++; warnings.push({ code: 'no_inv_no', raw }); continue; }
+    rec.invoiceId = rec.invoiceId?.trim() || null;
+    if (rec.invoiceId) {
+      // 去重前核对主体，否则首次同步遇到同 ID、不同项目的两行会静默保留第一行。
+      const prev = owners.get(rec.invoiceId);
+      if (prev && (String(prev.proId ?? '') !== String(rec.proId ?? '') || prev.book !== rec.book)) {
+        throw err('YISHUI_LINE_SCOPE_CONFLICT', '易税同一源行 ID 对应多个项目或账簿，请核对上游调项记录');
+      }
+      owners.set(rec.invoiceId, rec);
+    }
     const k6 = SIX_KEY(rec);
     const lineKey = rec.invoiceId ? `id:${rec.invoiceId}` : (rec.invType !== 'T0' ? `six:${k6}` : null);
     if (lineKey) { if (seen.has(lineKey)) { stats.dupSource++; continue; } seen.add(lineKey); }
@@ -484,48 +499,57 @@ function warnReason(w) {
 function upsertYishuiLines(db, lines) {
   let inserted = 0, existed = 0, adopted = 0;
   const ts = now();
-  const getById = db.prepare('SELECT id, cost_type FROM yishui_invoice_line WHERE source_invoice_id=?');
-  const getBySix = db.prepare(`SELECT id, cost_type FROM yishui_invoice_line
+  const getById = db.prepare('SELECT id, source_invoice_id, pro_id, book FROM yishui_invoice_line WHERE source_invoice_id=? LIMIT 2');
+  const getBySix = db.prepare(`SELECT id, source_invoice_id, pro_id, book FROM yishui_invoice_line
     WHERE (source_invoice_id IS NULL OR source_invoice_id='')
-      AND inv_no=? AND IFNULL(pro_id,'')=? AND IFNULL(keep_no,'')=?
-      AND IFNULL(book_period,'')=? AND IFNULL(book_no,'')=? AND IFNULL(amount_tax_cents,0)=?
-    ORDER BY id DESC LIMIT 1`);
-  const getBySixAny = db.prepare(`SELECT id, cost_type FROM yishui_invoice_line
-    WHERE inv_no=? AND IFNULL(pro_id,'')=? AND IFNULL(keep_no,'')=?
-      AND IFNULL(book_period,'')=? AND IFNULL(book_no,'')=? AND IFNULL(amount_tax_cents,0)=?`);
+      AND inv_no=? AND CAST(IFNULL(pro_id,'') AS TEXT)=? AND IFNULL(keep_no,'')=?
+      AND IFNULL(book_period,'')=? AND CAST(IFNULL(book_no,'') AS TEXT)=? AND IFNULL(amount_tax_cents,0)=?
+    LIMIT 2`);
+  const getBySixAny = db.prepare(`SELECT id, source_invoice_id, pro_id, book FROM yishui_invoice_line
+    WHERE inv_no=? AND CAST(IFNULL(pro_id,'') AS TEXT)=? AND IFNULL(keep_no,'')=?
+      AND IFNULL(book_period,'')=? AND CAST(IFNULL(book_no,'') AS TEXT)=? AND IFNULL(amount_tax_cents,0)=? LIMIT 2`);
   const updById = db.prepare(`UPDATE yishui_invoice_line SET
       inv_no=?,pro_id=?,pro_name=?,keep_no=?,book=?,book_period=?,book_no=?,
       amount_tax_cents=?,no_tax_cents=?,tax_cents=?,deduction_cents=COALESCE(?,deduction_cents),
       operate_status=COALESCE(?,operate_status),billing_date=?,seller=?,commodity=?,inv_type=?,
-      fetched_at=? WHERE id=?`);
+      source_invoice_id=?,fetched_at=? WHERE id=? AND source_invoice_id IS ? AND pro_id IS ? AND book IS ?`);
   const updNoId = db.prepare(`UPDATE yishui_invoice_line SET
       operate_status=COALESCE(?,operate_status), deduction_cents=COALESCE(?,deduction_cents), fetched_at=?
-    WHERE id=?`);
+    WHERE id=? AND source_invoice_id IS ? AND pro_id IS ? AND book IS ?`);
   const ins = db.prepare(`INSERT INTO yishui_invoice_line
     (source_invoice_id,inv_no,pro_id,pro_name,keep_no,book,book_period,book_no,amount_tax_cents,no_tax_cents,
      tax_cents,deduction_cents,operate_status,billing_date,seller,commodity,inv_type,fetched_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   for (const l of lines) {
     const sourceId = l.invoiceId == null ? '' : String(l.invoiceId).trim();
-    const sixArgs = [l.invNo, l.proId || '', l.keepNo || '', l.bookPeriod || '', l.bookNo || '', l.amountTax || 0];
-    let ex = null;
-    if (sourceId) {
-      ex = getById.get(sourceId);
-      if (!ex) { ex = getBySix.get(...sixArgs); if (ex) adopted++; }
-    } else ex = getBySixAny.get(...sixArgs);
+    const project = String(l.proId ?? '');
+    const bookNo = l.bookNo == null ? null : String(l.bookNo);
+    const sixArgs = [l.invNo, project, l.keepNo || '', l.bookPeriod || '', bookNo ?? '', l.amountTax ?? 0];
+    const matchesById = sourceId ? getById.all(sourceId) : [];
+    const hits = matchesById.length ? matchesById : (sourceId ? getBySix : getBySixAny).all(...sixArgs);
+    if (hits.length > 1) throw err('YISHUI_LINE_AMBIGUOUS', '易税明细命中多行，请核对源行 ID 后再同步');
+    const ex = hits[0];
     if (ex) {
-      existed++;
+      // 同一源行可以换期间和凭证号。真实调项须先核实上游记录并单独迁移，普通同步不变更项目归属。
+      if (String(ex.pro_id ?? '') !== project || (ex.book && ex.book !== l.book)) {
+        throw err('YISHUI_LINE_SCOPE_CONFLICT', `易税明细 ${ex.id} 项目或账簿不一致，请核对上游调项记录`);
+      }
+      const identity = [ex.id, ex.source_invoice_id, ex.pro_id, ex.book];
+      let result;
       if (sourceId) {
-        updById.run(l.invNo, l.proId, l.proName, l.keepNo, l.book, l.bookPeriod, l.bookNo,
+        result = updById.run(l.invNo, project || null, l.proName, l.keepNo, l.book, l.bookPeriod, bookNo,
           l.amountTax, l.noTax, l.tax, l.deduction, l.operateStatus, l.billingDate,
-          l.seller, l.commodity, l.invType, ts, ex.id);
+          l.seller, l.commodity, l.invType, sourceId, ts, ...identity);
       } else {
         // 无 ID 的旧通道只补状态/抵扣额，保持 2.1 的兼容行为（不猜期间/号）
-        updNoId.run(l.operateStatus, l.deduction, ts, ex.id);
+        result = updNoId.run(l.operateStatus, l.deduction, ts, ...identity);
       }
+      if (result.changes !== 1) throw err('YISHUI_LINE_CHANGED', '易税明细归属已改变，请重新同步');
+      if (sourceId && !matchesById.length) adopted++;
+      existed++;
       continue;
     }
-    ins.run(sourceId || null, l.invNo, l.proId, l.proName, l.keepNo, l.book, l.bookPeriod, l.bookNo,
+    ins.run(sourceId || null, l.invNo, project || null, l.proName, l.keepNo, l.book, l.bookPeriod, bookNo,
       l.amountTax, l.noTax, l.tax, l.deduction, l.operateStatus, l.billingDate,
       l.seller, l.commodity, l.invType, ts);
     inserted++;
@@ -1279,23 +1303,16 @@ const OA_FULL_DAYS = (() => { const v = Number(process.env.WB3_OA_FULL_DAYS); re
  * 「立即同步」的 OA 水位（2026-12-21）：返回 'YYYY-MM-DD'（resolveTime 早停水位）或 null（跑全量）。
  * 依据：OA「我的流程」列表按 resolveTime（最后流转时间）降序——实测 1968 条 0 处逆序；
  *   任何流转（审批/结束/撤回/驳回/废弃）都会刷新 resolveTime 并把单排到列表最前面。
- * 水位 = 上次成功 OA 同步时间 - 2 天（防跨日/时钟差）。上次全量快照超过 OA_FULL_DAYS 天（或没有快照）→ null → 全量兜底。
+ * 按最近成功的完整或滚动扫描回退两天。首屏刷新不改变完整扫描和全量兜底的时间。
  */
-function ymdLocal(ms) { const d = new Date(ms); const p = x => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }
+const oaCheckpoint = require('./oa_checkpoint');
 function oaSinceWatermark() {
   try {
     const snap = readJson(path.join(cfg().root, 'data', 'oa_myflow.json'), null);
-    const ft = snap && snap.fetchedAt ? Date.parse(String(snap.fetchedAt).replace(' ', 'T') + 'Z') : NaN;   // 脚本写的是 UTC
-    if (!Number.isFinite(ft) || Date.now() - ft > OA_FULL_DAYS * 86400000) return null;
     const db = dbm.open(cfg());
-    let last = null;
-    try { last = (db.prepare("SELECT MAX(started_at) m FROM fetch_run WHERE source_system='oa' AND status='ok'").get() || {}).m; }
-    finally { try { db.close(); } catch (e) { /* ignore */ } }
-    if (!last) return null;
-    const t = Date.parse(String(last).replace(' ', 'T'));   // fetch_run.started_at 是本机时间
-    if (!Number.isFinite(t)) return null;
-    return ymdLocal(t - 2 * 86400000);
-  } catch (e) { return null; }
+    try { return oaCheckpoint.sinceDate(db, snap, OA_FULL_DAYS); }
+    finally { db.close(); }
+  } catch (_) { return null; }
 }
 
 /** OA 一路：抓「我的流程」→ 三类定向补抓 → 标准化 → 熔断 → 事务 upsert → 批次
@@ -1307,13 +1324,18 @@ function oaSinceWatermark() {
 function runOa(opts) {
   const o = opts || {};
   const incr = o.incremental === true;
-  const since = incr ? null : (o.since || null);
+  const safeSince = !incr && o.since && oaSinceWatermark();
+  const since = safeSince && o.since <= safeSince ? o.since : null;
+  const mode = incr ? 'incremental' : (since ? 'since' : 'full');
   const c = cfg();
   const t0 = Date.now();
   const runId = startRun('oa', 'done_list');
   try {
     const tool = path.join(c.root, 'tools', 'fetch_oa_myflow.js');
     if (!fs.existsSync(tool)) throw err('PARSE_FAILED', `OA 抓取脚本缺失：${tool}（应放入 tools/）`);
+    const file = path.join(c.root, 'data', 'oa_myflow.json');
+    const previous = readJson(file);
+    const before = fs.statSync(file, { throwIfNoEntry: false });
     const args = [tool, '--apply'];
     if (incr) args.push('--pages=1', '--merge');
     else if (since) args.push(`--since=${since}`);
@@ -1329,9 +1351,13 @@ function runOa(opts) {
             ? `OA 抓取失败（退出码 ${r.status}${diagOf(r)}）：${out.slice(-400)}`
             : `OA 抓取没跑起来（退出码 ${r.status}${diagOf(r)}）${deniedHint(r)}`));
     }
-    const file = path.join(c.root, 'data', 'oa_myflow.json');
+    const after = fs.statSync(file, { throwIfNoEntry: false });
+    if (!after || (before && before.mtimeMs === after.mtimeMs && before.size === after.size)) {
+      throw err('PARSE_FAILED', 'OA 脚本未刷新快照，不推进扫描时间');
+    }
     const j = readJson(file, null);
     if (!j || !Array.isArray(j.rows)) throw err('PARSE_FAILED', `OA 输出结构异常（缺 rows）：${file}`);
+    const snapshotId = oaCheckpoint.validateSnapshot(j, previous, mode !== 'full');
     const all = j.rows;
     const f = filterDoneRows(all);
     const rows = f.rows.map(x => ({
@@ -1358,7 +1384,7 @@ function runOa(opts) {
     const db2 = dbm.open(c);
     let baseCount = 0, overrides = { proj: new Map(), pt: new Map() }, hints = new Map();
     try {
-      baseCount = db2.prepare(`SELECT COUNT(*) c FROM oa_document WHERE business_scope='in_scope'`).get().c;
+      baseCount = db2.prepare('SELECT COUNT(*) c FROM oa_document WHERE business_scope=?').get(c.rules.status.inScopeCode).c;
       overrides = pendingOverrides(db2);
       hints = projectHintsOf(db2, rows.map(x => x.fdId));
     } finally { try { db2.close(); } catch (e) { /* ignore */ } }
@@ -1453,11 +1479,11 @@ function runOa(opts) {
 
     finishRun(runId, {
       status: 'ok', total: rows.length, inserted: result.inserted, updated: result.updated,
-      detail: { stats, preflight, raw: result.raw, amountBackfill: result.amountBackfill, openInProgress: f.openInProgress, scanned: f.scanned, ms: Date.now() - t0, version: VERSION, reimbInv, formFields, t0MultiForms, oaInterest },
+      detail: { mode, since, snapshotId, stats, preflight, raw: result.raw, amountBackfill: result.amountBackfill, openInProgress: f.openInProgress, scanned: f.scanned, ms: Date.now() - t0, version: VERSION, reimbInv, formFields, t0MultiForms, oaInterest },
     });
     return {
       source: 'oa', ok: true, ms: Date.now() - t0, runId,
-      mode: incr ? 'incremental' : (since ? 'since' : 'full'), since: since || null,
+      mode, since,
       scanned: f.scanned, fetched: rows.length, openInProgress: f.openInProgress,
       inserted: result.inserted, updated: result.updated, unchanged: result.unchanged, amountChanged: result.amountChanged,
       reimbInv, formFields, t0MultiForms, oaInterest,
@@ -1891,6 +1917,8 @@ function spawnSourceAsync(name, opt = {}) {
     // 2026-12-21：OA 少翻页参数经环境变量传给 runner（不动位置参数，兼容旧调用）
     const childEnv = { ...process.env };
     if (name === 'oa') {
+      delete childEnv.WB3_OA_INCR;
+      delete childEnv.WB3_OA_SINCE;
       if (opt.since) childEnv.WB3_OA_SINCE = String(opt.since);
       if (opt.incremental) childEnv.WB3_OA_INCR = '1';
     }
@@ -2144,7 +2172,10 @@ async function daily({ body, _deps } = {}) {
    * 新采集的下一轮同步自然接上。
    * 失败不影响同步结论（同步已落库），后台链的结论在 job_run（job_key='post_sync'）里如实留痕。
    */
+  // 调度与手动重试子进程的批次由父进程给定。普通页面请求没有 daily_sync 记录，不接受请求体伪造批次。
+  const dailyRunId = process.env.WB3_SCHEDULER_CHILD === '1' ? Number(process.env.WB3_DAILY_SYNC_RUN_ID) : null;
   const tailOptions = {
+    dailyRunId: Number.isSafeInteger(dailyRunId) && dailyRunId > 0 ? dailyRunId : null,
     trigger: b.trigger || 'manual',
     sources,
     collectLimit: Number(b.collectLimit) || null,
@@ -2165,11 +2196,16 @@ async function daily({ body, _deps } = {}) {
   let attachGrab = null, attachGrabNote = null;
   let loanPayee = null, loanPayeeNote = null;
   let passengerAuto = null, passengerAutoNote = null;
-  if (postSyncInline) {
-    const t = await require('./post_sync').runTail({ results, options: tailOptions });
-    ({ collectAuto, collectAutoNote, deductionAuto, deductionAutoNote, attachGrab, attachGrabNote, loanPayee, loanPayeeNote, passengerAuto, passengerAutoNote } = t);
-  } else if (!postSyncSkip && (results.yishui || results.oa)) {
-    postSync = require('./post_sync').submit(tailOptions);
+  if (!postSyncSkip && (results.yishui || results.oa)) {
+    const tail = require('./post_sync');
+    if (postSyncInline) {
+      const reserved = tail.reserve(tailOptions);
+      if (reserved.accepted) {
+        const t = await tail.run(reserved.jobId);
+        ({ collectAuto, collectAutoNote, deductionAuto, deductionAutoNote, attachGrab, attachGrabNote, loanPayee, loanPayeeNote, passengerAuto, passengerAutoNote } = t);
+        if (t.status !== 'ok') collectAutoNote = t.detail.warn;
+      } else postSync = reserved;
+    } else postSync = tail.submit(tailOptions);
   }
 
   return {

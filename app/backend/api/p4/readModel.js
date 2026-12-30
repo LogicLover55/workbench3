@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const N = require('../../domain/rules');
+const { indexDrafts } = require('../../domain/rules/draftSelection');
 
 function loadBoard(cfg) {
   const f = path.join(cfg.root, 'config', 'todo-board.json');
@@ -49,7 +50,7 @@ function build(cfg, db) {
   const vouchersAll = all('SELECT id, pk_voucher, book, fiscal_year, period, voucher_no, voucher_date, summary, debit_cents, credit_cents, posting_status, oa_exempt FROM v3_ncc_voucher_active');
   const ivrRows = all(`SELECT ivr.invoice_id, ivr.voucher_id, v.fiscal_year, v.period, v.voucher_no FROM v3_invoice_voucher_relation_active ivr
     JOIN v3_ncc_voucher_active v ON v.id = ivr.voucher_id`);
-  const draftRows = all('SELECT oa_id, oa_ids, id, draft_no, book, fiscal_year, period, status, total_debit_cents, total_credit_cents FROM v3_voucher_draft');
+  const draftRows = all('SELECT oa_id, oa_ids, id, draft_no, book, fiscal_year, period, status, total_debit_cents, total_credit_cents FROM v3_voucher_draft ORDER BY id');
   const bindRows = all('SELECT d.oa_id, d.oa_ids, b.pk_voucher FROM v3_voucher_bind_active b JOIN v3_voucher_draft d ON d.id = b.draft_id');
   const mdRows = all(`SELECT object_id, decision_type, note, operator, decided_at FROM v3_manual_decision WHERE object_type='oa'
     AND decision_type IN ('amount_verified','invoice_short_waived','invoice_short_deferred','invoice_over_carry','manual_no_action')`);
@@ -81,16 +82,7 @@ function build(cfg, db) {
   const vouByOa = group(vouRows, 'oa_id'); const vrelByV = group(vrelAll, 'voucher_id');
   const linesByV = group(lineRows, 'voucher_id'); const ivrByInv = new Map(ivrRows.map(r => [r.invoice_id, r]));
   const yLinesByNo = group(yLines.filter(l => l.inv_no), 'inv_no');
-  const draftByOa = new Map(); const activeDraftByOa = new Map(); const rank = { posted: 5, entered: 4, exported: 3, confirmed: 2, draft: 1, cancelled: 0, exception: 0 };
-  const ACTIVE_DRAFT = new Set(['draft', 'confirmed', 'exception', 'exported']);
-  // 2026-12-22：合并草稿（oa_ids 多个单据）要展开到每个从单，否则从单读模型看不到草稿/绑定 → 状态与 OA 列表不一致
-  const oaIdsOf = r => { const ids = []; try { const j = JSON.parse(r.oa_ids || '[]'); if (Array.isArray(j)) for (const x of j) { const n = Number(x); if (Number.isFinite(n)) ids.push(n); } } catch (e) { /* 非法 JSON 忽略 */ } if (r.oa_id != null) ids.push(Number(r.oa_id)); return [...new Set(ids)]; };
-  for (const r of draftRows) for (const oaId of oaIdsOf(r)) {
-    const p = draftByOa.get(oaId); if (!p || (rank[r.status] || 0) > (rank[p.status] || 0)) draftByOa.set(oaId, r);
-    if (ACTIVE_DRAFT.has(r.status)) { const q = activeDraftByOa.get(oaId); if (!q || (rank[r.status] || 0) > (rank[q.status] || 0)) activeDraftByOa.set(oaId, r); }
-  }
-  const bindByOa = new Map();
-  for (const r of bindRows) for (const oaId of oaIdsOf(r)) { if (!bindByOa.has(oaId)) bindByOa.set(oaId, []); bindByOa.get(oaId).push(r); }
+  const drafts = indexDrafts(draftRows, bindRows, R);
   const attByOa = group(attRows, 'oa_id');
   const avByOa = new Map(); const waiverByOa = new Map(); const noActionByOa = new Map();
   for (const r of mdRows) {
@@ -164,7 +156,7 @@ function build(cfg, db) {
     if (ls.length && Math.abs(diff) > tol) put('voucher_unbalanced', vouItem(v, `借方 ${yuanText(dr)} 元 − 贷方 ${yuanText(cr)} 元 = 差额 ${yuanText(diff)} 元`, { diffCents: diff }));
   }
   for (const d of draftRows) {
-    if (d.status === 'cancelled') continue;
+    if (drafts.isCancelled(d)) continue;
     const diff = (Number(d.total_debit_cents) || 0) - (Number(d.total_credit_cents) || 0);
     if (Math.abs(diff) > tol) put('voucher_unbalanced', { objectType: 'draft', objectId: d.id, docNo: d.draft_no, title: '', books: d.book ? [d.book] : [], month: d.fiscal_year ? `${d.fiscal_year}-${pad2(d.period)}` : null, amountCents: d.total_debit_cents, reason: `草稿借贷差额 ${yuanText(diff)} 元`, diffCents: diff });
   }
@@ -202,10 +194,8 @@ function build(cfg, db) {
     return N.closure.voucherCheck({ voucherId: v.id, voucherNo: `${v.fiscal_year}年${v.period}期第${v.voucher_no}号`, debitCents: v.debit_cents, lines: ls, docs: ds }, d.process_type, R);
   });
   const voucherCtx = d => {
-    const draft = draftByOa.get(d.id) || null; const binds = bindByOa.get(d.id) || []; const vs = vouByOa.get(d.id) || [];
-    const ad = activeDraftByOa.get(d.id) || null;
-    return { hasDraft: !!draft, draftStatus: draft ? draft.status : null, activeDraftStatus: ad ? ad.status : null,
-      boundCount: binds.length, postedCount: vs.filter(v => v.posting_status === 'posted').length,
+    const vs = vouByOa.get(d.id) || [];
+    return { ...drafts.forOa(d.id), postedCount: vs.filter(v => v.posting_status === 'posted').length,
       allocations: N.status.voucherAllocations(vs, amt3.get(d.id).ok ? amtOf(d) : null) };
   };
 
@@ -290,7 +280,7 @@ function build(cfg, db) {
 
   return {
     builtAt: new Date().toISOString(), ms: Date.now() - t0, board,
-    docs, docById, docState, invoicesAll, invById, invState, invByOa, vouchersAll, vouState, vouByOa, linesByV, yLinesByNo, fieldsByOa, ivrByInv, draftByOa,
+    docs, docById, docState, invoicesAll, invById, invState, invByOa, vouchersAll, vouState, vouByOa, linesByV, yLinesByNo, fieldsByOa, ivrByInv, draftByOa: drafts.draftByOa,
     reasons, bookLabel, monthOf, pad2,
     counts: { docs: docs.length, invoices: invoicesAll.length, vouchers: vouchersAll.length },
   };

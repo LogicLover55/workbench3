@@ -33,6 +33,17 @@ function p2D2(c) {
 function p2D3(c) {
   const r = c.rules;
   req(same((r.yishuiStatus.submitted || []).map(String), ['10', '15', '20']), 'D3：yishui-status.json#submitted 必须为 [10,15,20]');
+  const groups = {
+    collected: ['collected', 'submitted', 'accepted', 'certifying', 'certified', 'transferred'],
+    canDeduct: ['saved', 'collected'],
+  };
+  for (const [key, stages] of Object.entries(groups)) {
+    const codes = r.yishuiStatus[key];
+    req(Array.isArray(codes) && codes.length === stages.length &&
+      codes.every(code => typeof code === 'string' && Object.hasOwn(r.yishuiStatus.codes || {}, code)) &&
+      stages.every(stage => codes.some(code => r.yishuiStatus.codes[code]?.stage === stage)),
+    `yishui-status.json#${key} 须使用已登记的状态码且每个适用阶段恰好出现一次`);
+  }
   req(!('submittedStatuses' in (r.compare.purchase || {})), 'D3：compare.json 不得再有自己的 submittedStatuses（唯一来源 yishui-status.json）');
 }
 

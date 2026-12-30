@@ -14,12 +14,13 @@
  *   node oa_form_fetch.js                 # 只补「需要记账但金额取不到」的单据（增量，已缓存跳过）
  *   node oa_form_fetch.js --force         # 忽略缓存，重解析目标集
  *   node oa_form_fetch.js --fd=xxx,yyy    # 指定 fdId
- *   node oa_form_fetch.js --project=proj_a --limit=20
+ *   node oa_form_fetch.js --project=<账簿键> --limit=20
  *   node oa_form_fetch.js --all-missing   # 所有项目（含「其他」）
  */
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
+const { scopeBooks } = require("../../domain/rules/bookScope");
 
 const D = path.join(__dirname, "data");
 const OUT = path.join(D, "oa_form.json");
@@ -240,6 +241,17 @@ function exprForBatch(fdIds, waitMs) {
 }
 
 // ---------- 目标集 ----------
+function voucherIndexes(registry, readIndex = read) {
+  const books = scopeBooks(registry);
+  if (!books.length) throw new Error("没有启用的账簿，无法读取 NCC 索引");
+  const idx = {};
+  for (const key of books) {
+    const index = readIndex(`ncc_index_${key}.json`, null);
+    if (index && index.vouchers) idx[key] = index.vouchers;
+  }
+  return idx;
+}
+
 function targets() {
   const oa = read("oa_done.json", { rows: [] });
   const rows = (oa.rows || []).map(r => ({ ...r }));
@@ -263,14 +275,10 @@ function targets() {
   }
 
   // 用 oa_view 的判定口径筛「需要记账且金额取不到」
+  const idx = voucherIndexes(require("../../app/config").load().books);
   let items = [];
   try {
     const oaView = require("./oa_view.js");
-    const idx = {};
-    for (const b of ["proj_a", "proj_c", "proj_d", "proj_b"]) {
-      const j = read(`ncc_index_${b}.json`, null);
-      if (j && j.vouchers) idx[b] = j.vouchers;
-    }
     const merged = oaView.build(idx);
     for (const [pk, p] of Object.entries(merged.projects || {})) {
       for (const c of oaView.CATS) {
@@ -294,7 +302,7 @@ function targets() {
 }
 
 // ---------- 主流程 ----------
-(async () => {
+async function main() {
   const list = targets();
   console.log(`待解析 ${list.length} 条${FORCE ? "（强制重解析）" : ""}`);
   if (!list.length) return;
@@ -386,4 +394,7 @@ function targets() {
   cache.fetchedAt = new Date().toISOString().slice(0, 19).replace("T", " ");
   fs.writeFileSync(OUT, JSON.stringify(cache, null, 1), "utf-8");
   console.log(`\n✅ 解析完成：取到金额 ${ok} 条，无金额字段 ${noAmt} 条，失败 ${fail} 条 → ${path.basename(OUT)}（累计 ${Object.keys(cache.forms).length} 条）`);
-})().catch(e => { console.error("❌", e.message); process.exit(1); });
+}
+
+if (require.main === module) main().catch(e => { console.error("❌", e.message); process.exit(1); });
+module.exports = { voucherIndexes };

@@ -277,4 +277,73 @@ function p2Verdict(c) {
   for (const [k, v] of Object.entries(V.chainBlockVerdict)) req(['wait', 'blocked', 'unknown'].includes(v), `verdict.chainBlockVerdict.${k} 只能是 wait/blocked/unknown`);
 }
 
-module.exports = { p2OaAmount, p2ProjectResolve, p2StatusExempt, p2VoucherTodo, p2Identity, p2OaInterest, p2OaFlowLayout, p2Verdict };
+function p2VoucherPrecheck(c) {
+  const s = c.rules.status;
+  const pair = s.flow?.voucherAbsent;
+  const group = s.todoGroups?.find(g => g.key === 'voucher');
+  req(Array.isArray(pair) && pair.length === 2 && pair.every(x => typeof x === 'string' && x.trim()) &&
+    group?.states?.includes(pair[0]) && s.actions?.[pair[1]]?.role &&
+    [s.flow.draftNotExported, s.flow.draftNotBound].every(d => d?.[0] !== pair[0] && d?.[1] !== pair[1]),
+  'status.json 的 flow.voucherAbsent 应为待生成状态与可执行动作，不能指向已有草稿的待录入环节');
+}
+
+function p2DraftSelection(c) {
+  const { draftRank: rank, draftPendingStatuses: pending, draftExportedStatus: exported,
+    draftCancelledStatus: cancelled } = c.rules.status;
+  const written = c.rules.oaInterest?.rowStatus?.draftWrittenStatuses;
+  const registered = c.rules.enums?.voucher_draft?.status;
+  req(rank && typeof rank === 'object' && !Array.isArray(rank) && Array.isArray(pending) && pending.length &&
+    Array.isArray(written) && registered,
+    'status.json 须配置草稿优先级 draftRank 和待导出状态 draftPendingStatuses');
+  const states = [...pending, exported, cancelled, ...written];
+  const ranked = key => typeof key === 'string' && key.trim() && Object.hasOwn(rank, key)
+    && Number.isSafeInteger(rank[key]) && rank[key] >= 0;
+  req(new Set(states).size === states.length && states.every(ranked) &&
+    Object.keys(registered).every(ranked) && Object.keys(rank).length === states.length,
+    'status.json#draftRank 须完整覆盖草稿状态，待导出、已导出、作废和已写入状态不可重叠，优先级须为非负整数');
+  req(rank[cancelled] === 0 && pending.every(key => rank[key] < rank[exported]) &&
+    written.includes(c.rules.closure?.postedDraftStatus) && written.every(key => rank[key] > rank[exported]),
+    'status.json#draftRank 须保留已写入历史优先于已导出、已导出优先于待导出，且作废优先级为零');
+}
+
+function p2TransferCandidates(c) {
+  const spec = c.rules.transferCandidates;
+  const text = s => typeof s === 'string' && s.trim().length > 0;
+  function check(source, key) {
+    let re;
+    try { if (text(source)) re = new RegExp(source); } catch (_) { /* 统一报告配置字段 */ }
+    req(re && !re.test(''), `transfer-candidates.json ${key} 正则缺失、无效或能匹配空文本`);
+  }
+  check(c.rules.transferBoards?.powerMark, 'transfer-boards.json#powerMark');
+  req(Array.isArray(spec?.projects) && spec.projects.length, 'transfer-candidates.json 缺少候选项目');
+  const keys = new Set(), patterns = new Set();
+  for (const p of spec.projects) {
+    req(text(p?.key) && text(p.label) && !keys.has(p.key) && (p.powerOnly === undefined || typeof p.powerOnly === 'boolean'),
+      'transfer-candidates.json 项目键重复、缺少名称或主体标记错误');
+    check(p.pattern, p.key);
+    const id = JSON.stringify([!!p.powerOnly, p.pattern]);
+    req(!patterns.has(id), 'transfer-candidates.json 同一主体的项目正则不能重复');
+    patterns.add(id); keys.add(p.key);
+  }
+  const linked = new Set();
+  for (const b of c.books.books) {
+    for (const name of ['projectKeys', 'keywords', 'exclude']) {
+      req(b[name] === undefined || (Array.isArray(b[name]) && b[name].every(text)),
+        `transfer-candidates.json 账簿 ${b.key} 的 ${name} 须为非空文本列表`);
+    }
+    const hits = [b.key, ...(b.projectKeys || [])].filter(key => keys.has(key));
+    req(hits.length <= 1 && !linked.has(hits[0]), 'transfer-candidates.json 账簿与候选项目存在重复关联');
+    if (hits.length) linked.add(hits[0]);
+  }
+  for (const key of ['withdrawn', 'socialHeader', 'payrollFile', 'laborFile', 'payrollHeader',
+    'travelTitle', 'travelDepartment', 'travelProject']) check(spec.patterns?.[key], key);
+  const labels = new Set();
+  for (const key of ['social', 'salary', 'fuel', 'lease', 'travel']) {
+    const kind = spec.kinds?.[key];
+    req(text(kind?.label) && !labels.has(kind.label), `transfer-candidates.json ${key} 分类名称缺失或重复`);
+    labels.add(kind.label);
+    check(kind.pattern, key);
+  }
+}
+
+module.exports = { p2OaAmount, p2ProjectResolve, p2StatusExempt, p2VoucherTodo, p2VoucherPrecheck, p2DraftSelection, p2TransferCandidates, p2Identity, p2OaInterest, p2OaFlowLayout, p2Verdict };

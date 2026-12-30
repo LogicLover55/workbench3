@@ -23,6 +23,7 @@ const { spawn } = require('node:child_process');
 const { withWriteTx, now, logOperation, err } = require('./_core');
 const dbm = require('../repo/db');
 const { load } = require('../app/config');
+const { contextBook } = require('../domain/rules/bookScope');
 const { upperOf } = require('../domain/rules/entrustPayMap');
 
 const APP = path.resolve(__dirname, '..', '..');                 // app/
@@ -180,19 +181,18 @@ function reconcile(cfg) {
   backfillLinks(c);
 }
 
-function resolveBook(qBook, R) {
-  const keys = Object.keys(R.books || {});
-  const def = keys.includes('proj_a') ? 'proj_a' : keys[0];
-  const k = String(qBook || '').trim();
-  return k && R.books[k] ? k : def;
+function resolveBook(qBook, R, registry = load().books) {
+  const key = contextBook(registry, qBook, R.books || {});
+  if (!key) throw err('BAD_INPUT', '账簿未启用或本表单未配置该账簿，请核对项目和默认账簿');
+  return key;
 }
 
 /** GET /api/v3/oa-loan/context —— 当前账簿默认值 + 最近发起记录 */
 function context({ query = {}, cfg } = {}) {
   const c = cfg || load();
   const R = rules();
+  const book = resolveBook(query.book, R, c.books);
   reconcile(c);
-  const book = resolveBook(query.book, R);
   const db = dbm.open(c, { write: false });
   try {
     const d = defaultsFor(book, db, R);

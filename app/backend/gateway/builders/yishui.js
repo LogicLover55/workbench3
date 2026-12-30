@@ -6,7 +6,7 @@
 const { shIso } = require('../util');
 
 const SUBMITTED = ['10', '15', '20'];               // D3：yishui-status.json#submitted 唯一来源（调用方传入 cfg 覆盖）
-const COLLECTED = ['05', '10', '15', '20'];
+const collectedOf = cfg => require('../../domain/rules/labels').yishuiStatuses('collected', cfg.rules);
 const LOCKED = ['18', '19', '20', '25'];             // 认证中/已认证/已转出：证书状态动不了，绝不碰
 
 const submittedOf = cfg => ((cfg && cfg.rules && cfg.rules.yishuiStatus && cfg.rules.yishuiStatus.submitted) || SUBMITTED).map(String);
@@ -104,4 +104,4 @@ function compensationPlan(current, original, cfg, inv) {
   return { blocked: p.blocked, steps: p.steps.map(s => ({ ...s, label: '补偿：' + s.label })) };
 }
 
-module.exports = { Y, snap, planToward, compensationPlan, isSpecial, isPreferNon, selectTypeOf, submittedOf, SUBMITTED, COLLECTED, LOCKED };
+module.exports = { Y, snap, planToward, compensationPlan, isSpecial, isPreferNon, selectTypeOf, submittedOf, SUBMITTED, collectedOf, LOCKED };

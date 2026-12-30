@@ -120,12 +120,7 @@ function createYishuiRealAdapter() {
         //   原来只认 ysInvoiceId||id → 永远匹配不上 → 回落 candidates[0]（同票另一条已提交行），
         //   于是「写前回读」把兄弟行的状态当成自己的：deduction 误判"已有抵扣额"、bookKeep 误判
         //   "已是目标期间/号" 全部 noop，实际一条没写，本地停在 05 永远提不上（11 期 85 号三票）。
-        const idOf = x => (x.invoiceId != null ? x.invoiceId : (x.ysInvoiceId != null ? x.ysInvoiceId : x.id));
-        const candidates = query.proId ? rows.filter(x => String(x.proId) === String(query.proId)) : rows;
-        // 只有「确实只有一个候选」时才允许无条件取第一条；多行且匹配不上就返回 null 让上游阻断，绝不猜。
-        const row = (query.ysInvoiceId == null || query.ysInvoiceId === '')
-          ? candidates[0]
-          : (candidates.find(x => String(idOf(x)) === String(query.ysInvoiceId)) || (candidates.length === 1 ? candidates[0] : null));
+        const row = readbackRow(rows, query);
         if (!row) return null;
         const toCents = v => (v == null ? null : Math.round(Number(v) * 100));
         return { operateStatus: row.operateStatus, bookPeriod: row.bookPeriod, bookNo: row.bookNo, costType: row.costType, costTypeName: row.costTypeName, deductionCents: toCents(row.deductionAmount) };
@@ -165,11 +160,11 @@ async function rowsByInvoiceNo(invNo, proId) {
   if (!r.json) throw new AdapterError('network', `易税明细查询返回非 JSON（HTTP ${r.status}）`);
   const all = r.json.rows || [];
   const rows = (proId ? all.filter(x => String(x.proId) === String(proId)) : all)
-    .filter(x => String(x.invoiceNumber || invNo) === String(invNo));
+    .filter(x => String(x.invoiceNumber ?? '') === String(invNo));
   const cents = v => (v == null || v === '' ? null : Math.round(Number(v) * 100));
   return rows.map(x => ({
-    ysInvoiceId: x.ysInvoiceId || x.id || x.invoiceId || null,
-    invNo: String(x.invoiceNumber || invNo),
+    ysInvoiceId: sourceIdOf(x),
+    invNo: String(x.invoiceNumber),
     proId: x.proId == null ? null : String(x.proId),
     proName: x.proName || null,
     keepNo: x.keepNo || null,
@@ -198,4 +193,24 @@ async function listProjects(timeout = 8000) {
   return (r.json && (r.json.rows || (r.json.data && r.json.data.rows))) || [];
 }
 
-module.exports = { createYishuiRealAdapter, getToken, lookupByInvoiceNo, rowsByInvoiceNo, listProjects };
+function sourceIdOf(row) { return row.invoiceId ?? row.ysInvoiceId ?? row.id ?? null; }
+
+function readbackRow(rows, query) {
+  const id = String(query.ysInvoiceId ?? '');
+  const exact = rows.filter(row => {
+    if (id && String(sourceIdOf(row) ?? '') !== id) return false;
+    if (String(row.invoiceNumber ?? '') !== String(query.invNo)) {
+      if (id) throw new AdapterError('rejected', '易税源行与票号不一致，暂停处理');
+      return false;
+    }
+    if (!query.proId || String(row.proId) === String(query.proId)) return true;
+    if (id && row.proId != null && !['', '-1'].includes(String(row.proId))) {
+      throw new AdapterError('rejected', '易税源行所属项目已变化，暂停处理');
+    }
+    return false;
+  });
+  if (exact.length > 1) throw new AdapterError('rejected', '易税回读匹配多行，暂停处理');
+  return exact[0] || null;
+}
+
+module.exports = { createYishuiRealAdapter, getToken, lookupByInvoiceNo, rowsByInvoiceNo, listProjects, readbackRow };

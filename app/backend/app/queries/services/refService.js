@@ -16,6 +16,7 @@ const os = require('node:os');
 const { spawnSync } = require('../support/deny').child_process;
 const { get, all, run } = require('../support/db');
 const { now } = require('../support/date');
+const { defaultBook } = require('../support/config');
 
 const { V21_TOOLS } = require('../support/paths');
 const API_DIR = require('../../../lib/selfpaths').nccApiDir(process.env.NCC_API);
@@ -198,6 +199,8 @@ function auxResolve(book, kind, name, opt = {}) {
     return { payload: null, error: { code: 'NCC_UNSUPPORTED', message: '班组属于 NCC 自定义档案，参照接口暂未打通，无法现查' }, source: 'unsupported' };
   }
   // 3a 会话文件年龄超 8 小时 → 先刷一次（限流 5 分钟，避免每次保存都卡 CDP）
+  book = book || defaultBook();
+  if (!book) return { payload: null, error: { code: 'PARAM_INVALID', message: '没有启用的默认账簿' }, source: 'skipped' };
   ensureSessionFresh(book);
   let r = syncCall(kind, { name: nm, book, subjectPk: opt.subjectPk || null });
   if (r.payload) { cacheAux(kind, nm, r.payload); return { payload: r.payload, error: null, source: 'live' }; }
@@ -217,13 +220,17 @@ function ensureSessionFresh(book) {
   let st; try { st = sess.info(); } catch (e) { return false; }
   if (!st.stale) return false;
   _sessTriedAt = Date.now();
-  try { return !!sess.refresh({ book: book || 'proj_a', timeoutMs: 25000 }).ok; } catch (e) { return false; }
+  try {
+    const target = book || defaultBook();
+    return !!target && !!sess.refresh({ book: target, timeoutMs: 25000 }).ok;
+  } catch (e) { return false; }
 }
 
 /** 明确报「会话错」时强制重借，按账簿限流 60 秒 */
 const _forceAt = new Map();
 function forceRefresh(book) {
-  const k = String(book || 'proj_a');
+  const k = book || defaultBook();
+  if (!k) return false;
   const last = _forceAt.get(k) || 0;
   if (Date.now() - last < 60 * 1000) return false;
   _forceAt.set(k, Date.now());
@@ -243,7 +250,7 @@ function syncCall(kind, params) {
   if (kind === 'project') {
     const proj = path.join(V21_TOOLS, 'ncc_project_lookup.js');
     if (!fs.existsSync(proj)) return { payload: null, error: { code: 'NCC_API', message: `找不到 ${proj}` } };
-    const rs = spawnSync(process.execPath, [proj, params.book || 'proj_a', params.name],
+    const rs = spawnSync(process.execPath, [proj, params.book, params.name],
       { encoding: 'utf8', timeout: 30000, windowsHide: true });
     return parseLookup(rs);
   }

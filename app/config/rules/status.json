@@ -105,6 +105,16 @@
     "exception"
   ],
   "draftExportedStatus": "exported",
+  "draftCancelledStatus": "cancelled",
+  "draftRank": {
+    "posted": 5,
+    "entered": 4,
+    "exported": 3,
+    "confirmed": 2,
+    "draft": 1,
+    "cancelled": 0,
+    "exception": 0
+  },
   "actionDefaults": {
     "missingAction": "ask_finance",
     "classifyManual": "classify_manual",

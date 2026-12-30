@@ -1,0 +1,14 @@
+{
+  "note": "单项目驾驶舱。余额表按账簿首个有数据期间至 asOf 取数，范围内只取末级。卡片和下钻共用以下前缀和方向。收、付和头寸的范围不同，不能互相替代。",
+  "accounts": {
+    "cost":         { "prefixes": ["5501"], "direction": "debit" },
+    "expense":      { "prefixes": ["6602", "6603"], "direction": "debit" },
+    "taxSurcharge": { "prefixes": ["6403"], "direction": "debit" },
+    "received":     { "prefixes": ["1004", "1005", "1012"], "direction": "debit" },
+    "paid":         { "prefixes": ["1002", "1004", "1005", "1012"], "direction": "credit" },
+    "funds":        { "prefixes": ["1001", "1002", "1004", "1005", "1012"], "direction": "netDebit" },
+    "arBalance":    { "prefixes": ["1122"], "direction": "netDebit" },
+    "apBalance":    { "prefixes": ["2202"], "direction": "netCredit" },
+    "taxPayable":   { "prefixes": ["2221"], "direction": "netCredit" }
+  }
+}

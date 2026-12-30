@@ -1,5 +1,13 @@
 // 纯函数：取字段、找列表、文本化（接口结构与 2.1 一致，但字段有 camel/snake 两种写法，统一在这里兜）
 
+/** 页面声明可能依赖尚未返回的数据。保留显式 null，只在抛错或 undefined 时用缺省值。 */
+export function safe(read, fallback) {
+  try {
+    const value = read();
+    return value === undefined ? fallback : value;
+  } catch (e) { return fallback; }
+}
+
 export function pick(o, ...keys) {
   if (!o || typeof o !== 'object') return null;
   for (const k of keys) {

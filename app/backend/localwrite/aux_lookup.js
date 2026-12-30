@@ -28,6 +28,7 @@ const os = require('node:os');
 const { execFile } = require('node:child_process');
 const { withWriteTx, logOperation, now, err, cfg } = require('./_core');
 const dbm = require('../repo/db');
+const { defaultBook } = require('../domain/rules/bookScope');
 
 const APP = path.resolve(__dirname, '..', '..');
 const REF_TOOL = path.join(APP, 'tools', 'ncc_ref_lookup.js');
@@ -158,9 +159,11 @@ async function resolveOne(db, kind, name, book, opt = {}) {
     return { payload: null, source: 'unsupported', error: { code: 'NCC_UNSUPPORTED', message: '班组属于 NCC 自定义档案，参照接口暂未打通，无法现查；请到 NCC 档案里核对班组名称' } };
   }
 
+  const target = book || defaultBook(cfg().books);
+  if (!target) throw err('PARAM_INVALID', '没有启用的默认账簿');
   const out = kind === 'project'
-    ? await runLookup(PROJ_TOOL, [book || 'proj_a', nm], 30000)
-    : await runLookup(REF_TOOL, [kind, nm, book || 'proj_a', ''], 30000);
+    ? await runLookup(PROJ_TOOL, [target, nm], 30000)
+    : await runLookup(REF_TOOL, [kind, nm, target, ''], 30000);
 
   if (out && out.ok && out.payload) {
     if (write) cacheAux(db, kind, nm, out.payload);
@@ -197,7 +200,8 @@ function openDb() { return dbm.open(cfg(), { write: true }); }
 async function fill(opt) {
   const list = (opt.names || []).filter(x => x && x.name).map(x => ({ kind: String(x.kind), name: String(x.name).trim() }));
   if (!list.length) throw err('PARAM_INVALID', '没有要补的档案名');
-  const book = opt.book || 'proj_a';
+  const book = opt.book || defaultBook(cfg().books);
+  if (!book) throw err('PARAM_INVALID', '没有启用的默认账簿');
   const apply = opt.apply === true;
 
   // 去重（同 kind + 同归一化名称只查一次）

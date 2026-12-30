@@ -36,6 +36,34 @@ function pickParties(g) {
   return out;
 }
 
+// 易税可能在精确查询无命中时返回模糊候选。只取可唯一归属的同号项目行。
+function selectGoods(rows, no, proId) {
+  const exact = rows.filter(g => {
+    if (String(g.invoiceNumber ?? '') !== String(no)) return false;
+    const project = g.proId ?? g.invoiceProjectId;
+    if (g.invoiceProjectId != null && String(g.invoiceProjectId) !== String(project)) return false;
+    return !proId || String(project) === String(proId);
+  });
+  return exact.length === 1 ? exact[0] : null;
+}
+
+function fillEmpty(db, inv, values, operator) {
+  const current = db.prepare('SELECT seller_name,seller_tax_no,buyer_tax_no FROM invoice WHERE id=? AND invoice_no=?')
+    .get(inv.id, inv.invoice_no);
+  if (!current) throw new Error('票面已变化，停止补写');
+  const keys = Object.keys(current).filter(k => !current[k] && values[k]);
+  if (!keys.length) return null;
+  const before = Object.fromEntries(keys.map(k => [k, current[k]]));
+  const after = Object.fromEntries(keys.map(k => [k, values[k]]));
+  db.prepare(`UPDATE invoice SET ${keys.map(k => k + '=?').join(',')}, updated_at=? WHERE id=?`)
+    .run(...keys.map(k => after[k]), now(), inv.id);
+  logOperation(db, {
+    operationType: 'invoice_fill_parties', objectType: 'invoice', objectId: String(inv.id),
+    before, after, operator: operator || 'web',
+  });
+  return after;
+}
+
 /**
  * 对指定票号补购销方。
  * @returns {{version,invNos,filled,unchanged,missing,failed,items,note?}}
@@ -58,9 +86,9 @@ async function fillByNos(invNos, opt = {}) {
         FROM invoice WHERE invoice_no IN (${ph})`).all(...nos)) rows.push(r);
   } finally { try { db.close(); } catch (e) { /* ignore */ } }
 
-  const byNo = new Map(rows.map(r => [String(r.invoice_no), r]));
   for (const no of nos) {
-    const inv = byNo.get(no);
+    const matches = rows.filter(r => String(r.invoice_no) === no && (opt.invoiceId == null || r.id === opt.invoiceId));
+    const inv = matches.length === 1 && matches[0];
     if (!inv) { out.missing++; out.items.push({ invNo: no, result: 'no-local-invoice' }); continue; }
     const needSeller = !inv.seller_name || !inv.seller_tax_no;
     const needBuyerTax = !inv.buyer_tax_no;
@@ -71,7 +99,7 @@ async function fillByNos(invNos, opt = {}) {
     let g = null;
     try {
       const lk = await lookupByInvoiceNo(no);
-      g = (lk && lk.rows && lk.rows[0]) || null;
+      g = selectGoods(lk?.rows || [], no, opt.proId);
     } catch (e) {
       out.failed++;
       out.items.push({ invNo: no, result: 'query-failed', reason: String(e.message || e).slice(0, 140) });
@@ -85,33 +113,11 @@ async function fillByNos(invNos, opt = {}) {
       continue;
     }
 
-    const p = pickParties(g);
-    const set = {};
-    if (needSeller && p.seller_name) set.seller_name = p.seller_name;
-    if (needSeller && p.seller_tax_no) set.seller_tax_no = p.seller_tax_no;
-    if (needBuyerTax && p.buyer_tax_no) set.buyer_tax_no = p.buyer_tax_no;
-    const keys = Object.keys(set);
-    if (!keys.length) {
-      out.unchanged++;
-      out.items.push({ invNo: no, result: 'yishui-has-no-parties' });
-      await sleep(GAP_MS);
-      continue;
-    }
-
     try {
-      withWriteTx(wdb => {
-        // 再取一次现状写进审计（before 只记被补的列，避免把整行塞进日志）
-        const before = {};
-        for (const k of keys) before[k] = inv[k] == null ? null : inv[k];
-        wdb.prepare(`UPDATE invoice SET ${keys.map(k => k + '=?').join(',')}, updated_at=? WHERE id=?`)
-          .run(...keys.map(k => set[k]), now(), inv.id);
-        logOperation(wdb, {
-          operationType: 'invoice_fill_parties', objectType: 'invoice', objectId: String(inv.id),
-          before, after: set, operator: opt.operator || 'web',
-        });
-      });
-      out.filled++;
-      out.items.push({ invNo: no, result: 'filled', set });
+      const set = withWriteTx(wdb => fillEmpty(wdb, inv, pickParties(g), opt.operator));
+      if (set) out.filled++;
+      else out.unchanged++;
+      out.items.push({ invNo: no, result: set ? 'filled' : 'unchanged', set });
     } catch (e) {
       out.failed++;
       out.items.push({ invNo: no, result: 'write-failed', reason: String(e.message || e).slice(0, 140) });
@@ -138,4 +144,4 @@ async function fillMissing(opt = {}) {
   return fillByNos(nos, opt);
 }
 
-module.exports = { fillByNos, fillMissing, pickParties, VERSION };
+module.exports = { fillByNos, fillMissing, pickParties, VERSION, _internal: { selectGoods, fillEmpty } };

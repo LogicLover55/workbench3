@@ -18,9 +18,15 @@
 * [P4 读模型](../backend/api/p4/readModel.js) 与 statusModel 共用 `voucherAllocations`。分摊额缺失时回退有效单据金额，显式 0 保留。超占仍由[原规则](../backend/domain/rules/exceptions.js)判断，看板按[原有分类](../config/todo-board.json)展示。
 * P4 链路的 `exceptions` 只含活动派生异常，`rawExceptions` 保留原始结果。详情按当前单据过滤全局发票原因，不删除其他单据的阻断。免流程单据保留金额和来源，已闭环单据若仍有异常节点则显示未知，避免把异常标为办理成功。
 
+## 合并草稿和后续补票
+
+两套读模型共用 [draftSelection.js](../backend/domain/rules/draftSelection.js)。[status.json](../config/rules/status.json) 的 `draftRank` 定义优先级。查询按草稿 `id` 升序读，同分保留第一条。主单 `oa_id` 与合并清单 `oa_ids` 在每条草稿和绑定内去重，合并清单损坏时保留主单，独立绑定仍分别计数。
+
+历史最高阶段保留已写入或已记账记录。补票进度单独从 `draftPendingStatuses` 和 `draftExportedStatus` 中选择，旧记录不会遮住本轮新草稿。作废与异常目前同为零级，作废只保留历史，异常仍可参与活动选择。作废草稿不产生借贷不平告警。
+
 ## 复现与验收
 
-在仓库根目录运行 `node --test app/tests/rules/statusViews.test.js`。用 Node.js 24.24.0 执行[七组测试](../tests/rules/statusViews.test.js)，内存替身向两个读模型返回相同的合成行。测试包含[口径审计](../tools/audit_caliber_conflicts.js)的 `auditModel`，不连接数据库，不启动服务。未验证真实 SQL、存量数据分布或外部写入。
+在仓库根目录运行 `node --test app/tests/rules/statusViews.test.js app/tests/rules/draftSelection.test.js app/tests/rules/config.test.js`。用 Node.js 24.24.0 执行[读模型对照](../tests/rules/statusViews.test.js)、[草稿选择](../tests/rules/draftSelection.test.js)和配置反例。内存替身向两个读模型返回相同的合成行。测试包含[口径审计](../tools/audit_caliber_conflicts.js)的 `auditModel`，不连接数据库，不启动服务。未验证真实 SQL、存量数据分布或外部写入。
 
 | 合成输入 | 修复前在 `790d98c` 上的观察 | 当前回归断言 |
 | --- | --- | --- |

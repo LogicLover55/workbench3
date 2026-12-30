@@ -8,9 +8,9 @@
  *     D1 凭证明细行比对（closure.voucherCheck）、合开票按单据组整体比对（sharedGroup）、D2 抵扣（deduction）、零容差。
  */
 const N = require('../../domain/rules');
+const { indexDrafts } = require('../../domain/rules/draftSelection');
 const { rt, cached } = require('./_runtime');
 
-const DRAFT_RANK = { posted: 5, entered: 4, exported: 3, confirmed: 2, draft: 1, cancelled: 0, exception: 0 };
 const group = (rows, k) => { const m = new Map(); for (const r of rows) { const key = r[k]; if (!m.has(key)) m.set(key, []); m.get(key).push(r); } return m; };
 const periodStr = (fy, p) => { const s = String(p); return `${fy}-${s.length === 1 ? '0' + s : s}`; };
 
@@ -38,7 +38,7 @@ function load() {
       FROM v3_ncc_voucher_line_active ORDER BY voucher_id, line_no`);
     const ivrRows = q.all(`SELECT ivr.invoice_id, ivr.voucher_id, v.fiscal_year, v.period, v.voucher_no, v.posting_status
       FROM v3_invoice_voucher_relation_active ivr JOIN v3_ncc_voucher_active v ON v.id = ivr.voucher_id`);
-    const draftRows = q.all('SELECT oa_id, oa_ids, id, status, total_debit_cents FROM v3_voucher_draft');
+    const draftRows = q.all('SELECT oa_id, oa_ids, id, status, total_debit_cents FROM v3_voucher_draft ORDER BY id');
     const bindRows = q.all(`SELECT d.oa_id, d.oa_ids, b.pk_voucher, b.period, b.voucher_no, d.status
       FROM v3_voucher_bind_active b JOIN v3_voucher_draft d ON d.id = b.draft_id`);
     const mdRows = q.all(`SELECT object_id, decision_type, note, operator, decided_at FROM v3_manual_decision
@@ -72,35 +72,7 @@ function contexts() {
     const invByOa = group(D.invRows, 'oa_id'); const vouByOa = group(D.vouRows, 'oa_id'); const vrelByV = group(D.vrelAll, 'voucher_id');
     const linesByV = group(D.lineRows, 'voucher_id'); const ivrByInv = new Map(D.ivrRows.map(r => [r.invoice_id, r]));
     const relByInv = group(D.invRows, 'id');
-    const draftByOa = new Map(); const activeDraftByOa = new Map();
-    const ACTIVE_DRAFT_STATUSES = new Set(['draft', 'confirmed', 'exception', 'exported']);
-    for (const r of D.draftRows) {
-      // 2026-12-08：合并草稿按 oa_ids 展开。原来只按主单 oa_id 挂，从单状态一直停在「待生成凭证」，
-      //   详情里继续提示生成（点了被 draft_duplicate 拒），也看不到已有草稿。
-      const ids = new Set();
-      if (r.oa_id != null) ids.add(Number(r.oa_id));
-      try { for (const x of JSON.parse(r.oa_ids || '[]')) { const n = Number(x); if (n) ids.add(n); } } catch (e) { /* 坏 JSON 只按主单挂 */ }
-      for (const id of ids) {
-        const p = draftByOa.get(id);
-        if (!p || (DRAFT_RANK[r.status] || 0) > (DRAFT_RANK[p.status] || 0)) draftByOa.set(id, r);
-        // 2026-12-16 后续补票分次凭证：已写入的旧草稿(status=entered)不遮住本轮新开草稿，
-        //   单独维护「仍在推进中的草稿」状态（draft/confirmed/exception/exported）。
-        if (ACTIVE_DRAFT_STATUSES.has(r.status)) {
-          const q = activeDraftByOa.get(id);
-          if (!q || (DRAFT_RANK[r.status] || 0) > (DRAFT_RANK[q.status] || 0)) activeDraftByOa.set(id, r);
-        }
-      }
-    }
-    const bindByOa = new Map();
-    // 2026-12-09：绑定同样按 oa_ids 展开。合并草稿（13 张单一张凭证）绑定时只有主单 oa_id 那一行，
-    //   从单 boundCount=0 → 闭环里 voucher_bound 永远不通过，状态卡在「待生成凭证」。
-    //   与上面 draftByOa 的展开口径保持一致。
-    for (const r of D.bindRows) {
-      const ids = new Set();
-      if (r.oa_id != null) ids.add(Number(r.oa_id));
-      try { for (const x of JSON.parse(r.oa_ids || '[]')) { const n = Number(x); if (n) ids.add(n); } } catch (e) { /* 坏 JSON 只按主单 */ }
-      for (const id of ids) { const arr = bindByOa.get(id) || []; arr.push(r); bindByOa.set(id, arr); }
-    }
+    const drafts = indexDrafts(D.draftRows, D.bindRows, R);
     const linesByNo = group(D.yLines, 'inv_no');
     const attByOa = group(D.attRows, 'oa_id');
     const avByOa = new Map(); const waiverByOa = new Map(); const noActionByOa = new Map();
@@ -149,7 +121,7 @@ function contexts() {
       }
       const vs = vouByOa.get(d.id) || [];
       const posted = vs.filter(v => v.posting_status === 'posted');
-      const draft = draftByOa.get(d.id) || null; const binds = bindByOa.get(d.id) || [];
+      const draft = drafts.draftByOa.get(d.id);
       const linked = invoices.filter(i => ivrByInv.has(i.id)); const pend = [];
       for (const i of linked) {
         const v = ivrByInv.get(i.id); const want = periodStr(v.fiscal_year, v.period);
@@ -182,8 +154,7 @@ function contexts() {
         },
         invoices, sharedGroup,
         voucher: {
-          hasDraft: !!draft, draftStatus: draft ? draft.status : null, activeDraftStatus: (activeDraftByOa.get(d.id) || {}).status || null,
-          boundCount: binds.length, postedCount: posted.length,
+          ...drafts.forOa(d.id), postedCount: posted.length,
           debitCents: (draft && draft.total_debit_cents) || (posted.length === 1 ? posted[0].debit_cents : null), checks,
           // 2026-12-15（3 处防重复拦截 ③）：本单在各现存凭证上的占用额（缺省回退单据金额），供「累计占用超过单据金额」异常派生
           allocations: N.status.voucherAllocations(vs, amtOf(d.id)),

@@ -67,4 +67,24 @@ function p2FinanceBoard(c) {
     'finance-board.json 结算额关键词不得为空或含通配符');
 }
 
-module.exports = { p2Tolerance, p2Cashflow, p2Exceptions, p2ClosingSteps, p2FinanceBoard };
+function p2Dashboard(c) {
+  const accounts = c.rules.dashboard?.accounts;
+  const directions = {
+    cost: 'debit', expense: 'debit', taxSurcharge: 'debit', received: 'debit', paid: 'credit',
+    funds: 'netDebit', arBalance: 'netDebit', apBalance: 'netCredit', taxPayable: 'netCredit',
+  };
+  req(accounts && Object.keys(accounts).length === Object.keys(directions).length, 'dashboard.json 指标未完整登记或含未知项');
+  const disjoint = list => list.every((a, i) => list.every((b, j) => i === j || !a.startsWith(b)));
+  for (const [key, direction] of Object.entries(directions)) {
+    const rule = accounts[key];
+    req(rule?.direction === direction, `dashboard.json ${key} 借贷方向错误`);
+    const codes = rule.prefixes;
+    req(Array.isArray(codes) && codes.length && codes.every(s => typeof s === 'string' && /^\d+$/.test(s)) && disjoint(codes),
+      `dashboard.json ${key} 须为互不重叠的数字前缀`);
+  }
+  // 收款、付款和资金头寸有意共用部分科目，只有加总到同一成本指标的组必须互斥。
+  req(disjoint(['cost', 'expense', 'taxSurcharge'].flatMap(k => accounts[k].prefixes)),
+    'dashboard.json 成本、费用、税金及附加的前缀不能重叠');
+}
+
+module.exports = { p2Tolerance, p2Cashflow, p2Exceptions, p2ClosingSteps, p2FinanceBoard, p2Dashboard };

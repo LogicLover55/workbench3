@@ -24,10 +24,10 @@ const dbm = require('../repo/db');
 const { cronMatch, nextMatch, lastDueBefore } = require('./cron');
 const jobDefs = require('./jobs');
 const alerts = require('./alerts');
+const { runJobProcess } = require('./jobRetry');
 
 const TICK_MS = 30 * 1000;
 const CATCHUP_WINDOW_MS = 4 * 3600 * 1000;
-const JOB_HARD_TIMEOUT_MS = 20 * 60 * 1000;
 const HEALTH_PORT = Number(process.env.WB3_SCHEDULER_PORT || 18888);
 
 const state = {
@@ -77,27 +77,20 @@ function insertRun(cfg, jobKey, trigger) {
   } finally { db.close(); }
 }
 
-function finishRun(cfg, runId, status, detail) {
+/** 正常计划按分钟去重。旧表无法写实际状态时，当天不再自动调度同一任务。 */
+function scheduleSuppressed(cfg, jobKey, now) {
   const db = openDb(cfg);
   try {
-    db.prepare("UPDATE job_run SET status=?, finished_at=datetime('now','localtime'), detail_json=? WHERE id=?")
-      .run(status, detail == null ? null : JSON.stringify(detail).slice(0, 60000), runId);
-  } finally { db.close(); }
-}
-
-function markDef(cfg, jobKey, status) {
-  const db = openDb(cfg);
-  try {
-    db.prepare("UPDATE job_def SET last_run_at=datetime('now','localtime'), last_status=? WHERE job_key=?").run(status, jobKey);
-  } finally { db.close(); }
-}
-
-/** 本分钟是否已有 schedule 记录（防同一分钟重复触发，也防重启后补重） */
-function ranThisMinute(cfg, jobKey, now) {
-  const db = openDb(cfg);
-  try {
-    const key = `${dateStr(now)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-    return !!db.prepare("SELECT 1 FROM job_run WHERE job_key=? AND trigger='schedule' AND substr(started_at,1,16)=? LIMIT 1").get(jobKey, key);
+    const day = dateStr(now);
+    const minute = `${day} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const rows = db.prepare(`SELECT trigger,started_at,detail_json FROM job_run WHERE job_key=? AND
+      ((trigger='schedule' AND substr(started_at,1,16)=?) OR (status='skipped' AND substr(started_at,1,10)=?))`).iterate(jobKey, minute, day);
+    for (const row of rows) {
+      if (row.trigger === 'schedule' && row.started_at.slice(0, 16) === minute) return true;
+      try { if (JSON.parse(row.detail_json)?.migrationRequired === true) return true; }
+      catch (_) { /* 旧版记录可能不含有效 JSON */ }
+    }
+    return false;
   } finally { db.close(); }
 }
 
@@ -152,38 +145,6 @@ function readTodayRuns(cfg, jobKey, now) {
   } finally { db.close(); }
 }
 
-function runJobProcess(cfg, jobKey) {
-  return new Promise((resolve) => {
-    const script = path.join(cfg.root, 'bin', 'job-runner.js');
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, jobKey], {
-      cwd: cfg.root,
-      env: { ...process.env, WB3_SCHEDULER_CHILD: '1' },
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let out = '';
-    let err = '';
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stdout.on('data', d => { if (out.length < 512 * 1024) out += d; });
-    child.stderr.on('data', d => { if (err.length < 64 * 1024) err += d; });
-    const killer = setTimeout(() => {
-      log(`${jobKey} 超过 ${Math.round(JOB_HARD_TIMEOUT_MS / 60000)} 分钟，强制结束`);
-      try { child.kill(); } catch (_) { /* 已退出 */ }
-    }, JOB_HARD_TIMEOUT_MS);
-    child.on('error', e => {
-      clearTimeout(killer);
-      resolve({ code: -1, parsed: null, stderr: String(e.message || e), out });
-    });
-    child.on('close', code => {
-      clearTimeout(killer);
-      let parsed = null;
-      const lastLine = out.trim().split('\n').filter(Boolean).pop();
-      if (lastLine) { try { parsed = JSON.parse(lastLine); } catch (_) { parsed = null; } }
-      resolve({ code, parsed, stderr: err, out });
-    });
-  });
-}
 
 /** 2026-12-20：内置新任务（jobs.JOBS 里带 defaultCron 的）若 job_def 缺行则自动补一行，老库升级后也能按计划跑 */
 function ensureBuiltinJobs(cfg) {
@@ -263,29 +224,19 @@ function launch(cfg, job, trigger) {
   note(`启动 ${key}（${trigger}）`);
   log(`启动 ${key} trigger=${trigger} run#${runId} cron="${job.cron}"`);
 
-  runJobProcess(cfg, key)
-    .then(res => {
-      let status = 'failed';
-      if (res.parsed && res.parsed.status) status = res.parsed.status;
-      else if (res.code === 0) status = 'ok';
-
-      const detail = res.parsed
-        ? { warn: res.parsed.warn || null, ...(res.parsed.detail || {}) }
-        : { reason: `子进程异常退出（exit=${res.code}）`, stderr: res.stderr.slice(-1500), stdout: res.out.slice(-1500) };
-
-      finishRun(cfg, runId, status, detail);
-      markDef(cfg, key, status);
+  runJobProcess(cfg, key, runId, log)
+    .then(({ status, detail, warn: warnText, persistenceError }) => {
+      if (persistenceError) state.lastError = persistenceError;
 
       // 2026-12-11：定时任务失败、或"跑了但有源没完成"（status=ok + warn）必须主动提醒。
       // 2026-12-14：warning 分级 —— error=真失败 / warn=需关注 / info=环境未就绪主动跳过。
       // 手动同步不弹：前端已有必须点「知道了」的结果框，再弹一次是噪音。
-      const warnText = res.parsed ? (res.parsed.warn || null) : null;
       const notice = detail && detail.notice ? String(detail.notice) : null;
       const level = status === 'failed' ? 'error' : (warnText ? 'warn' : (notice ? 'info' : null));
       // 2026-12-18：voucher_precheck 这类 job 自己按稳定 id 落提醒（detail.selfAlert=true），
       // 这里不再重复 append，避免同一条提醒出现两遍（稳定 id 去重也归 job 自己管）。
       const selfAlert = !!(detail && detail.selfAlert);
-      if (trigger !== 'manual' && level && !selfAlert) {
+      if (trigger !== 'manual' && level && (!selfAlert || persistenceError)) {
         notifyJob(key, status, level, warnText || notice || (detail && detail.reason) || '', trigger, detail);
       }
 
@@ -295,11 +246,10 @@ function launch(cfg, job, trigger) {
       log(`${key} → ${status}${secs}${extra}`);
     })
     .catch(e => {
-      const detail = { reason: `调度器内部错误：${String(e.message || e)}` };
-      try { finishRun(cfg, runId, 'failed', detail); markDef(cfg, key, 'failed'); } catch (_) { /* 记录失败不再抛出 */ }
-      state.lastError = detail.reason;
-      note(`${key} → failed（内部错误）`);
-      log(`${key} → failed（内部错误）：${detail.reason}`);
+      // 结算或通知出错时任务可能已经执行完毕，不能覆盖原结果并触发外部重试。
+      state.lastError = `${key} #${runId} 结算异常，请核对任务记录。 ${String(e.message || e)}`;
+      note(state.lastError);
+      log(state.lastError);
     })
     .finally(() => { state.running.delete(key); });
 }
@@ -328,7 +278,7 @@ function tick(cfg) {
     let trigger = null;
     try {
       if (cronMatch(job.cron, now)) {
-        if (!ranThisMinute(cfg, job.job_key, now)) trigger = 'schedule';
+        if (!scheduleSuppressed(cfg, job.job_key, now)) trigger = 'schedule';
       } else if (jobDefs.JOBS[job.job_key] && jobDefs.JOBS[job.job_key].catchup) {
         const due = lastDueBefore(job.cron, now);
         if (due && (now.getTime() - due.getTime()) <= CATCHUP_WINDOW_MS && !ranToday(cfg, job.job_key, now)) {
@@ -342,7 +292,7 @@ function tick(cfg) {
     }
 
     // 2026-12-25：仅 catchup（补跑）套 attemptDecision「当天已完成不再跑」；
-    // 定时命中（trigger='schedule'）靠 ranThisMinute 去重即可。否则 */30 的会话保活
+    // 除任务表待迁移外，正常定时命中只按分钟去重。否则 */30 的会话保活
     // 在 00:00 首次 ok 后被当「今天已完成」，一直到次日才再跑 → 会话 8h 后必过期（NCC 显示需留意）。
     if (trigger === 'catchup') {
       try {
@@ -408,8 +358,9 @@ function startHealth(cfg) {
 function cleanupOrphans(cfg) {
   const db = openDb(cfg);
   try {
+    // 独立收尾子进程可能仍在执行。保留它的占位与批次信息，由 post_sync 检查存活和超时。
     const r = db.prepare(
-      "UPDATE job_run SET status='failed', finished_at=datetime('now','localtime'), detail_json=? WHERE status='running'"
+      "UPDATE job_run SET status='failed', finished_at=datetime('now','localtime'), detail_json=? WHERE status='running' AND job_key<>'post_sync'"
     ).run(JSON.stringify({ reason: '调度器重启，该次运行被中断（子进程可能已被结束）' }));
     return Number(r.changes || 0);
   } finally { db.close(); }
@@ -474,4 +425,4 @@ if (require.main === module) {
 // 2026-12-14：导出名跟函数定义对齐（原名 notifyFailure 已改名 notifyJob，导出漏改 →
 // server.js require 时抛 ReferenceError → 调度器整体未加载、cron 全停，日志
 // 「[wb3 scheduler] 启动失败：notifyFailure is not defined」）。
-module.exports = { start, tick, snapshot, notifyJob, attemptDecision, readTodayRuns, ensureBuiltinJobs, BACKOFF_MS, MAX_ATTEMPTS_PER_DAY, _state: state };
+module.exports = { start, tick, snapshot, notifyJob, attemptDecision, readTodayRuns, ensureBuiltinJobs, cleanupOrphans, scheduleSuppressed, BACKOFF_MS, MAX_ATTEMPTS_PER_DAY, _state: state };
