@@ -11,15 +11,13 @@
  * 用法：
  *   node tools/audit_caliber_conflicts.js [--db=<path>] [--json]
  *   默认库 = config/app.json#db（相对 app/）。发现冲突退出码 1；无冲突退出码 0。
- * 测试：tests/fixes/caliber_conflict_audit_20261223.test.js 复用 auditModel() 在 db/test.db 上断言 0 冲突。
+ * 公开测试用合成输入覆盖 auditModel()。真实数据仍须在有授权的环境另跑审计。
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
 
 const APP = path.resolve(__dirname, '..');
 const { load } = require(path.join(APP, 'backend', 'app', 'config'));
-const { build } = require(path.join(APP, 'backend', 'api', 'p4', 'readModel'));
 
 /**
  * 对已构建的读模型做冲突审计。
@@ -58,6 +56,8 @@ function run({ dbPath = null, json = false } = {}) {
   const cfg = load();
   const file = dbPath ? path.resolve(dbPath) : path.resolve(cfg.root, cfg.app.db);
   if (!fs.existsSync(file)) throw new Error(`数据库不存在：${file}`);
+  const { DatabaseSync } = require('node:sqlite');
+  const { build } = require(path.join(APP, 'backend', 'api', 'p4', 'readModel'));
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     const m = build(cfg, db);

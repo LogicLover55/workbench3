@@ -16,6 +16,11 @@ app/db/.token
 app/vendor/
 app/backend/fetchers/v1/data/
 app/reports/p4_screens/
+app/reports/**/*.json
+app/db/*.json
+app/*.json
+!app/package.json
+!app/package-lock.json
 app/*.log
 app/*.xlsx
 
@@ -34,6 +39,9 @@ node_modules/
 .env
 .env.*
 *.pid
+*.bak
+*.bak_*
+*.bak.*
 .DS_Store
 Thumbs.db
 
