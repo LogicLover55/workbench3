@@ -13,7 +13,7 @@
 |---|---|
 | `app/backend/` | 分层后端：规则参数层 → 纯函数规则 → 配置校验 → 只读查询 → 动作注册表 → 外部写网关 → 本地写入 → 抓取 → 调度 → API |
 | `app/frontend/` | Vue 3 页面与组件（17 个页面，无构建） |
-| `app/db/migrations/` | 表结构迁移 SQL（28 个） |
+| `app/db/migrations/` | 表结构迁移 SQL，含 0029 上传待办表 |
 | `app/config/` | 规则与口径 JSON（唯一来源，新规则须在 `rules-manifest.json` 登记） |
 | `app/tools/` | 检查 / 审计 / 生成工具（`check_rules`、`check`、`gen_rules_doc` 等） |
 | `app/tests/` | 可离线运行的合成测试，含规则、读模型、队列、前端组件与内存 SQLite |
@@ -42,12 +42,16 @@ npm run check:rules
 
 规则检查在配置指定的库存在时**会读取该库**。干净克隆缺少 `data/live.db` 时，规则检查会提示跳过真实数据审计。单独执行 `npm run audit:caliber` 在缺库时返回 2。公开版的通过结果只覆盖合成样例，不能替代正式环境的只读审计。请勿为了运行测试启动开启真实写入的服务。
 
+## 本地只读预览
+
+在 `app` 目录运行 `npm run dev`，访问 [本地预览](http://127.0.0.1:8899/)。端口忙时可改用 `npm run dev -- --port 8898`，按 Ctrl+C 退出。预览只在回环地址提供总览和单据、发票、凭证的模拟空列表，未提供的功能显示不可用。它不加载业务配置、数据库、网关或调度器，不转发请求。不要用正式服务测试预览。
+
 ## 按问题查看改动与限制
 
 - [状态判定、共享票、超占和月结](app/docs/status-review.md)
 - [上传队列、同号发票、自愈与同步](app/docs/upload-review.md)
 - [账簿、项目、科目、状态和开发环境核对清单](app/docs/config-review.md)
-- [前端职责拆分、写前确认与样式建议](app/docs/frontend-review.md)
+- [前端职责拆分、写前确认与样式核对](app/docs/frontend-review.md)
 
 ## 如何参与
 

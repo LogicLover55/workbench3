@@ -4,10 +4,11 @@
   "private": true,
   "description": "财务工作台 3.0（8888，并行只读）",
   "scripts": {
+    "dev": "node tools/dev_preview.js",
     "start": "bin\\node.exe backend/server.js",
     "migrate": "bin\\node.exe --disable-warning=ExperimentalWarning tools/p3_migrate.js",
     "test": "node --test \"tests/**/*.test.js\"",
-    "test:pure": "node --test tests/rules/config.test.js tests/rules/decisions.test.js tests/rules/purity.test.js",
+    "test:pure": "node --test tests/rules/config.test.js tests/rules/decisions.test.js tests/rules/draftSelection.test.js tests/rules/transferCandidates.test.js tests/rules/purity.test.js",
     "check:rules": "node tools/check_rules.js",
     "check:all": "npm run check:rules && npm test",
     "hooks:install": "node tools/install_hooks.js",

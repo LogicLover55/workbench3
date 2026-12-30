@@ -9,21 +9,34 @@
 | 读模型、月结读写、辅助余额命令的默认账簿 | [books.json](../config/books.json) 的 scope.defaultBook 和 [bookScope](../backend/domain/rules/bookScope.js) | 已指定时必须属于启用范围。旧配置没有此项才选第一本已启用账簿。迁移私有配置前**显式填写并确认默认账簿**，禁用它之前先改默认值。参数刷新凭证按登记项校验，兼容下划线和数字 |
 | [凭证候选](../backend/app/queries/services/voucherDraftService.js)的 pending | [status.json](../config/rules/status.json) 的 inScopeCode 和 todoGroups 中的 voucher 组 | 组必须唯一，成员不能重复、缺失或指向终态。仍查询已存状态，排查实时差异时需另核对最近一次重算 |
 | [财务看板](../backend/app/queries/finance.js)与 [NCC 辅助余额](../backend/fetchers/v1/ncc_aux.js) | [看板科目](../config/rules/finance-board.json)共用职工借款、应付明细。SQL 用参数传入查询条件，卡片注释引用同一科目 | 更换测试科目，核对借贷方向、应收净额与成本合计。错误前缀、重叠范围、重复代码、通配符应拒绝启动 |
+| [驾驶舱汇总及下钻](../backend/app/queries/board/metrics.js) | [九项科目前缀及方向](../config/rules/dashboard.json)由[余额规则](../backend/domain/rules/dashboard.js)统一计算。从首个有数据期间到截止月，在期间范围内只取末级科目 | 调整成本前缀，同时核对卡片和构成合计。应收按借减贷，应付和应交税费按贷减借。收、付、头寸各有范围，成本、费用和税金的前缀不能重叠 |
+| [转账候选与已发匹配](../backend/domain/transferCandidates.js) | [候选词典](../config/rules/transfer-candidates.json)定义源表、项目和类别正则。[分类器](../backend/domain/rules/transferCandidates.js)先按 [powerMark](../config/rules/transfer-boards.json) 分主体，再匹配项目 | 同名项目不可跨主体回落。账簿别名沿用原候选键，多个项目同时命中时列入问题清单。候选识别不授予发起权限 |
+| [定时凭证预演](../backend/worker/jobs.js) | 按 [status.json](../config/rules/status.json) 的 `inScopeCode` 和 `flow.voucherAbsent` 状态、动作三项参数查询 | 待录入、动作不同、范围外的单据不入选。已登记动作必须有执行角色 |
+| [会话刷新](../backend/ops/ncc-session.js)、[辅助查询](../backend/localwrite/aux_lookup.js)、[参照查询](../backend/app/queries/services/refService.js)和[旧版只读查询](../backend/fetchers/v1/ncc_query.js) | 未传账簿时读取登记的默认账簿。旧版查询还要核对本地快照的账簿键、PK 和可用的组织信息 | 禁用默认账簿或快照冲突时不能任取第一条。科目和凭证类型的专属 PK 仍只属于原账簿 |
+| [自动采集](../backend/localwrite/collect_auto.js)和[抵扣](../backend/localwrite/deduction_auto.js) | [易税状态配置](../config/rules/yishui-status.json)分别登记 `collected` 和 `canDeduct` | 自动抵扣只处理已保存未采集及已采集待提交两种状态。未知状态、重复阶段及缺失阶段拒绝启动 |
+| [旧 OA 表单抓取](../backend/fetchers/v1/oa_form_fetch.js)和[接口样本](../tools/p3_samples.js) | 用启用账簿范围构建索引。样本下钻的期间和科目取自默认账簿同一张有效凭证 | 无有效账簿或下钻样本时报告原因，不拼接不存在的期间与科目组合 |
+| [收款](../backend/localwrite/oa_receipt.js)、[借款](../backend/localwrite/oa_loan.js)、[辅助档案](../backend/app/queries/services/auxHealthService.js)与 [NCC 余额](../backend/fetchers/v1/ncc_balance.js) | 共用启用范围与默认账簿。查询前核实表单映射、快照主键和组织。业务草稿按自身账簿核对 | [反例](../tests/rules/contextBooks.test.js)验证禁用、跨组织、未知账簿和缺失映射。会话缺少 PK 时停止刷新 |
 
-在 app 目录执行 `node --test tests/rules/config.test.js tests/rules/projects.test.js tests/rules/financeBoard.test.js`。测试覆盖公开规则、纯函数、查询参数和输出，未调用抓取客户端。旧配置升级时需一并带上新增的规则文件和清单项，先按私有账簿替换示例配置，不能把脱敏项目号直接用于真实抓取。
+在 `app` 目录执行以下命令。测试使用公开规则、内存 SQLite 和模拟返回值，不访问真实系统。
 
-## 仍需逐项核对
+```sh
+node --test tests/rules/config.test.js tests/rules/projects.test.js tests/rules/financeBoard.test.js tests/rules/dashboard.test.js tests/rules/transferCandidates.test.js tests/rules/workerBook.test.js tests/integration/lineAdoption.test.js tests/rules/contextBooks.test.js tests/rules/sampleBooks.test.js
+```
 
-下面的条目基于公开源码，按写错目标、统计偏差、工具漂移的风险排序。
+## 易税旧明细与调项
 
-1. **项目与组织身份。** [transferCandidates.js](../backend/domain/transferCandidates.js) 的 PROJECTS、DL_MARK、[旧 OA 表单抓取](../backend/fetchers/v1/oa_form_fetch.js)的账簿数组仍含名称和正则。先区分候选项目与已开账簿，再迁入具名配置，校验正则和优先级。用同名不同主体、缺主体和多候选检验拒绝误配。保留 [core.books](../backend/app/configValidators/core.js) 的 F-080、F-086 回归保护。公开目录没有 costtype_fix.js，私有脚本的 PRO_ID 应从待处理票的已核实账簿取值，预演时对照远端项目，冲突即停。
-2. **外部默认值。** [会话刷新](../backend/ops/ncc-session.js)、[辅助查询](../backend/localwrite/aux_lookup.js)、[refService](../backend/app/queries/services/refService.js)、[ncc_query](../backend/fetchers/v1/ncc_query.js) 和 [worker](../backend/worker/jobs.js) 仍有 proj_a。先区分“未传账簿”与“凭据或科目 PK 只属于某本账簿”。前者可接默认账簿，后者须核验组织和账簿 PK 后再用，不能随默认值漂移。
-3. **状态与动作。** [凭证预演](../backend/worker/jobs.js) 只查待生成和生成动作的组合，不包含待录入。应从 status.flow.voucherAbsent 取二元组并校验可执行动作。[statusModel](../backend/app/queries/statusModel.js) 的草稿优先级和 [P4](../backend/api/p4/readModel.js) 的活动草稿集合要用同一批合并草稿、历史已入账草稿和撤销样本比对后再合并。工作台旧版计数属性仍保留各状态名称供旧接口使用。
-4. **科目口径。** [驾驶舱](../backend/app/queries/board/metrics.js) 的 5501、6602、6603、6403、1122、2202 等按叶子科目汇总，部分与财务看板的精确科目或前缀不同。逐指标登记方向、是否只取叶子和期间范围，汇总及下钻成对迁移，检查父子科目不会双计。凭证模板里的必填辅助项另做借贷平衡及客商校验。
-5. **示例工具。** [p3_samples](../tools/p3_samples.js) 的四本账簿与 6001 是样本选择条件。用登记账簿和当前期间的实际可用科目生成样本，没有样本时显式报告。不要让工具写回业务配置。
+[每日同步](../backend/localwrite/syncDaily.js)先核对同一源 ID 的项目和账簿，再去重。历史明细缺少源 ID 时，按票号、项目、报账单号、期间、凭证号、价税合计认领唯一匹配的旧记录，同次更新补回源 ID。另一条同额明细有不同 ID 时独立保留。按源 ID 或六字段匹配出多个可更新行时停止，避免把抵扣额写到任意一行。
+
+同一来源行在原项目内可变更期间和凭证号。项目或账簿冲突会触发 `YISHUI_LINE_SCOPE_CONFLICT`，普通同步不自动改归属。若上游确实调项，先核对源 ID、原项目与新项目、两个账簿及关联凭证，再由有权限的业务流程单独更正归属并留痕，核对后重新同步。不能用改默认账簿、删旧行或重发外部请求代替调项。
+
+## 私有环境核对
+
+升级时要同时带上新增规则和清单，按实际账簿替换示例配置。保留 [F-080、F-086](../backend/app/configValidators/core.js) 对已核实项目的回归校验。公开版不含私有 `costtype_fix.js`。专属凭据、PK 和项目号须跟随核实过的组织，不能随查询默认值改变。
 
 ## 开发和正式环境
 
-公开版没有 start-clean.cmd。私有启动脚本应读取与 [server.js](../backend/server.js) 相同的最终端口，检查失败时打印占用端口和退出码。开发环境用独立目录和合成数据，核对数据路径、外部写禁用和调度关闭后再启动。切换端口本身不能隔离写入。公开测试不启动服务，也不需要占用 8888。
+公开版没有 `start-clean.cmd`。在 app 目录用 `npm run dev` 启动[独立预览](../tools/dev_preview.js)，只监听 127.0.0.1，默认端口 8899。若端口被占用会给出提示和非零退出码，可用 `npm run dev -- --port 8898` 重选。总览、单据、发票和凭证列表使用演示响应，未实现的接口不可用。只读取白名单静态资源，拒绝修改请求、外部来源和路径跳转，不加载正式配置、数据库或调度器。
+
+[预览测试](../tests/integration/devPreview.test.js)使用模拟请求，不占用端口。正式启动脚本和私有客户端未包含在公开版中，切换预览端口不会改变正式服务。
 
 备份文件和常见运行目录的 JSON 已加入忽略规则。提交前用 `git diff --cached --name-only` 核对路径，尤其注意已受版本控制的文件。忽略规则不能检测配置中的真实业务内容。
