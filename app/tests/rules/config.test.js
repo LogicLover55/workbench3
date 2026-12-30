@@ -3,9 +3,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { load, ConfigError } = require('../../backend/app/config');
 const { books } = require('../../backend/app/configValidators/core');
-const { p2StatusExempt, p2OaAmount } = require('../../backend/app/configValidators/oa');
-const { p2Tolerance } = require('../../backend/app/configValidators/finance');
-const { p2D2 } = require('../../backend/app/configValidators/invoice');
+const { p2StatusExempt, p2OaAmount, p2VoucherTodo } = require('../../backend/app/configValidators/oa');
+const { p2Tolerance, p2FinanceBoard } = require('../../backend/app/configValidators/finance');
+const { p2D2, p2YishuiProjects } = require('../../backend/app/configValidators/invoice');
 const { p2LeafSideRule } = require('../../backend/app/configValidators/voucher');
 
 function bad(validate, cfg, pattern) {
@@ -73,6 +73,50 @@ test('账簿支持新增键，重复 key、pk 或非数字项目号均应报错'
   bad(books, pair({ key: book.key }), /key 重复/);
   bad(books, pair({ pk: book.pk }), /pk 重复/);
   bad(books, pair({ yishui: { proId: 'x' } }), /proId/);
+  const cfg = pair({ inScope: true });
+  cfg.books.scope = { defaultBook: other.key };
+  books(cfg);
+  for (const key of ['unknown', book.key, null]) {
+    cfg.books.scope.defaultBook = key;
+    bad(books, cfg, /defaultBook/);
+  }
+});
+
+test('成本追加项目不能覆盖主项目，跨主体不得混入发票明细', () => {
+  const { books, rules } = load();
+  const check = patch => {
+    const yishuiProjects = structuredClone(rules.yishuiProjects);
+    const other = yishuiProjects.books.flatMap(b => b.extraCosts || []).find(e => !e.invoiceDetail);
+    patch(yishuiProjects.books, other);
+    bad(p2YishuiProjects, { books, rules: { yishuiProjects } }, /yishui-projects/);
+  };
+  check(list => list.push(list[0]));
+  check(list => { list[0].key = 'absent'; });
+  check((_, e) => { e.proId = Number(books.books[0].yishui.proId); });
+  check((_, e) => { e.invoiceDetail = true; });
+  check((_, e) => { e.proId = 'bad'; });
+});
+
+test('看板拒绝科目重复、错挂、范围重叠和模糊关键词', () => {
+  const f = load().rules.financeBoard;
+  for (const patch of [{ cash: f.reserve }, { reserve: 1 }, { apDetailCodes: [] },
+    { apDetailCodes: ['99'] }, { extraCostCodes: [f.costPrefix + '01'] },
+    { extraCostCodes: ['11', '1101'] }, { settlementKeyword: '%' }, { settlementKeyword: '' }]) {
+    bad(p2FinanceBoard, { rules: { financeBoard: { ...f, ...patch } } }, /finance-board/);
+  }
+});
+
+test('凭证待办必须唯一分组且只含可操作状态', () => {
+  const status = { inScopeCode: 'active', states: { ready: { todo: true, group: 'pending' },
+    ended: { todo: true, group: 'done' }, quiet: { todo: false, group: 'pending' } } };
+  const group = { key: 'voucher', states: ['ready'] };
+  const cfg = todoGroups => ({ rules: { status: { ...status, todoGroups } } });
+  p2VoucherTodo(cfg([group]));
+  for (const states of [[], ['ready', 'ready'], ['ended'], ['quiet'], ['missing']]) {
+    bad(p2VoucherTodo, cfg([{ ...group, states }]), /凭证待办/);
+  }
+  bad(p2VoucherTodo, cfg([group, group]), /凭证待办/);
+  bad(p2VoucherTodo, cfg([]), /凭证待办/);
 });
 
 test('凭证明细科目的借贷后缀不得相同', () => {

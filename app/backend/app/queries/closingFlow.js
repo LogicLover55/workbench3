@@ -301,8 +301,9 @@ function flowData({ repo, cfg, book, period, today }) {
 function flow(q) {
   const repo = require('./_runtime').rt().repo;
   const cfg = require('./_runtime').rt().cfg;
-  const book = String((q && q.book) || 'proj_a');
-  const books = (cfg.books.books || []).filter(b => b.inScope).map(b => b.key);
+  const { defaultBook, scopeBooks } = require('../../domain/rules/bookScope');
+  const book = q && q.book ? String(q.book) : defaultBook(cfg.books);
+  const books = scopeBooks(cfg.books);
   if (!books.includes(book)) {
     return { ok: false, book, enabled: false, error: `账簿 ${book} 不在范围内（可用：${books.join('/')}）` };
   }

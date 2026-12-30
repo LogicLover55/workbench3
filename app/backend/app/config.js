@@ -32,6 +32,8 @@ function validateP2(c) {
 const RULE_FILES = {
   deduction: 'rules/deduction.json',
   yishuiStatus: 'rules/yishui-status.json',
+  yishuiProjects: 'rules/yishui-projects.json',
+  financeBoard: 'rules/finance-board.json',
   invoiceBuyer: 'rules/invoice-buyer.json',
   processTypes: 'rules/process-types.json',
   status: 'rules/status.json',

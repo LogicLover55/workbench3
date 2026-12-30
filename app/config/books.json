@@ -1,6 +1,7 @@
 {
   "scope": {
     "mode": "whitelist",
+    "defaultBook": "proj_a",
     "books": [
       "proj_a",
       "proj_b",

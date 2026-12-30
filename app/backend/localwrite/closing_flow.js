@@ -35,10 +35,10 @@ function readFlow(book, period) {
 }
 function parseBP(body) {
   const b = body || {};
-  const book = String(b.book || 'proj_a');
   const period = String(b.period || '');
   if (!/^\d{4}-\d{2}$/.test(period)) throw err('PARAM_INVALID', '期间格式应为 YYYY-MM（如 2026-10）');
   const c = cfg();
+  const book = b.book ? String(b.book) : require('../domain/rules/bookScope').defaultBook(c.books);
   const bookCfg = (c.books.books || []).find(x => x.key === book);
   if (!bookCfg || !bookCfg.inScope) throw err('PARAM_INVALID', `账簿 ${book} 不在范围内`);
   const bc = c.rules.closingSteps && c.rules.closingSteps.books && c.rules.closingSteps.books[book];

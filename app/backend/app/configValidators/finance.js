@@ -49,4 +49,19 @@ function p2ClosingSteps(c) {
   }
 }
 
-module.exports = { p2Tolerance, p2Cashflow, p2Exceptions, p2ClosingSteps };
+function p2FinanceBoard(c) {
+  const f = c.rules.financeBoard;
+  const code = s => typeof s === 'string' && /^\d+$/.test(s);
+  const list = a => Array.isArray(a) && a.length && a.every(code);
+  req(f && list(f.apDetailCodes) && list(f.extraCostCodes), 'finance-board.json 明细科目须为非空数字字符串数组');
+  const codes = [f.cash, f.reserve, f.arMain, f.arRecv, f.staffLoan, f.apMain, ...f.apDetailCodes, ...f.extraCostCodes];
+  req(codes.every(code) && new Set(codes).size === codes.length, 'finance-board.json 科目码须为不重复的数字字符串');
+  req(f.apDetailCodes.every(s => s.startsWith(f.apMain)), 'finance-board.json 应付明细须从属应付主科目');
+  const costs = [f.costPrefix, ...f.extraCostCodes];
+  req(code(f.costPrefix) && !costs.some((a, i) => costs.some((b, j) => i !== j && a.startsWith(b))),
+    'finance-board.json 结算额与追加成本科目范围不能重叠');
+  req(typeof f.settlementKeyword === 'string' && f.settlementKeyword.trim() && !/[%_]/.test(f.settlementKeyword),
+    'finance-board.json 结算额关键词不得为空或含通配符');
+}
+
+module.exports = { p2Tolerance, p2Cashflow, p2Exceptions, p2ClosingSteps, p2FinanceBoard };

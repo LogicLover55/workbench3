@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "cash": "100501",
+  "reserve": "101201",
+  "arMain": "112201",
+  "arRecv": "112203",
+  "staffLoan": "122111",
+  "apMain": "2202",
+  "apDetailCodes": ["220202", "220203", "220205", "220299"],
+  "costPrefix": "5501",
+  "settlementKeyword": "结算额",
+  "extraCostCodes": ["640301", "6602", "6603", "6801"]
+}

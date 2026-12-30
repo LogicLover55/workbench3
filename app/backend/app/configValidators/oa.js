@@ -237,4 +237,14 @@ function p2OaFlowLayout(c) {
   if (RF.platformRatePctByBook !== undefined) for (const [bk, v] of Object.entries(RF.platformRatePctByBook)) req(typeof v === 'number' && v > 0 && v <= 100, `oa-flow-layout.json：receiptFeeRules.platformRatePctByBook.${bk} 必须为 0–100 的费率（%）`);
 }
 
-module.exports = { p2OaAmount, p2ProjectResolve, p2StatusExempt, p2Identity, p2OaInterest, p2OaFlowLayout };
+function p2VoucherTodo(c) {
+  const s = c.rules.status;
+  req(typeof s.inScopeCode === 'string' && s.inScopeCode.trim(), 'status.json 须设置 inScopeCode');
+  const groups = Array.isArray(s.todoGroups) ? s.todoGroups.filter(g => g?.key === 'voucher') : [];
+  const states = groups[0]?.states;
+  req(groups.length === 1 && Array.isArray(states) && states.length && new Set(states).size === states.length &&
+    states.every(key => typeof key === 'string' && s.states[key]?.todo === true && s.states[key].group !== 'done'),
+  'status.json 凭证待办须唯一分组，状态须为已登记、非终态且不重复的待办');
+}
+
+module.exports = { p2OaAmount, p2ProjectResolve, p2StatusExempt, p2VoucherTodo, p2Identity, p2OaInterest, p2OaFlowLayout };

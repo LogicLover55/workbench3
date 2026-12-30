@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "note": "按原抓取顺序显式纳入账簿。主项目取 books.json 的 yishui.proId 和 proName。额外成本项目仅在 invoiceDetail 为 true 时也按全名抓发票明细。",
+  "invoiceEntity": "【示例建工】",
+  "books": [
+    { "key": "proj_a" },
+    { "key": "proj_c" },
+    {
+      "key": "proj_d",
+      "label": "泽林",
+      "mainNote": "（2026 年无成本发生）",
+      "extraCosts": [
+        { "proId": 9011, "name": "【示例建工】枫林旗泽林490MW风电项目升压站建安工程", "invoiceDetail": true }
+      ]
+    },
+    {
+      "key": "proj_b",
+      "mainNote": "（2026 年无成本发生）",
+      "extraCosts": [
+        { "proId": 9010, "name": "【电力】示例客户A竹溪100MW风电项目", "invoiceDetail": false }
+      ]
+    }
+  ]
+}

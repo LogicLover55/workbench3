@@ -40,7 +40,6 @@ const CF_ITEMS = (() => {
     return j.items || {};
   } catch (e) { return {}; }
 })();
-const IN_SCOPE_STATUS = ['waiting_voucher', 'waiting_ncc_entry'];
 /**
  * 客商辅助强制项（2026-11-13）：100501 内行存款、100502 内部借款 在 NCC 都设了「客商非空」，
  * 漏挂直接报 10022。历史 ncc_voucher_line 里 100501 188 行 / 100502 4 行 **100%** 是同一个主体，
@@ -1868,12 +1867,13 @@ function write(p = {}) {
 /** 待生成凭证的候选单据（前端「待生成」页用）
  *  2026-11-06 用户第 3 条：不再只限报销/材料，凡是能做凭证的流程（含分包结算、付款）都列出来 */
 function pending({ book = null, limit = 300 } = {}) {
-  const types = Object.keys((cfgMod.load().rules.processTypes || {}).types || {})
-    .filter(t => modeOf(t));
-  const where = [`d.business_scope='in_scope'`,
+  const { processTypes, status } = cfgMod.load().rules;
+  const types = Object.keys(processTypes.types || {}).filter(t => modeOf(t));
+  const states = status.todoGroups.find(g => g.key === 'voucher').states;
+  const where = ['d.business_scope=?',
     `d.process_type IN (${types.map(() => '?').join(',') || 'NULL'})`,
-    `d.processing_status IN (${IN_SCOPE_STATUS.map(() => '?').join(',')})`];
-  const args = [...types, ...IN_SCOPE_STATUS];
+    `d.processing_status IN (${states.map(() => '?').join(',')})`];
+  const args = [status.inScopeCode, ...types, ...states];
   if (book) { where.push('d.project=?'); args.push(book); }
   args.push(limit);
   const rows = all(`SELECT d.id, d.doc_no, d.title, d.applicant, d.project, d.process_type,

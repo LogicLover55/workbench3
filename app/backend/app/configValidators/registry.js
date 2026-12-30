@@ -11,6 +11,7 @@ const oa = require('./oa');
 const VALIDATE = [core.app, invoice.validate, core.books, core.facts];
 const VALIDATE_P2 = [
   finance.p2Tolerance,
+  finance.p2FinanceBoard,
   invoice.p2D2,
   invoice.p2D3,
   invoice.p2D5Template,
@@ -18,6 +19,7 @@ const VALIDATE_P2 = [
   voucher.p2D6Loan,
   oa.p2OaAmount,
   invoice.p2InvoiceMatch,
+  invoice.p2YishuiProjects,
   invoice.p2SellerTax,
   voucher.p2CostTypeAndReimb,
   voucher.p2Attachment,
@@ -28,6 +30,7 @@ const VALIDATE_P2 = [
   finance.p2ClosingSteps,
   oa.p2ProjectResolve,
   oa.p2StatusExempt,
+  oa.p2VoucherTodo,
   oa.p2Identity,
   oa.p2OaInterest,
   oa.p2OaFlowLayout,
