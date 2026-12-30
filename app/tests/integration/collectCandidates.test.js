@@ -25,7 +25,7 @@ function fixture(t) {
       { key: 'A', inScope: true, yishui: { proId: 'P', deptId: 'D' } },
       { key: 'B', inScope: true, yishui: { proId: 'Q', deptId: 'D' } },
     ] },
-    rules: { status: { inScopeCode: 'test_scope' }, yishuiStatus: { codes: { '01': { stage: 'saved' } } } },
+    rules: { status: { inScopeCode: 'test_scope' }, yishuiStatus: require('../../config/rules/yishui-status.json') },
   }));
   t.mock.method(require('../../backend/repo/db'), 'open', () => ({
     prepare: db.prepare.bind(db), exec: db.exec.bind(db), close() {},
