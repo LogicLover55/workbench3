@@ -1,0 +1,386 @@
+{
+  "version": "todo-board-v1",
+  "note": "P4 2026-11-26：首页三栏 / 异常中心原因卡片 / 期末月结清单的分组口径。数据全部来自 P2 规则层（backend/domain/rules）在 db/test.db 上的只读计算结果；前端只渲染本文件下发的文案，不另存一份。",
+  "columns": {
+    "decide": {
+      "label": "需要你决定",
+      "note": "只放需要人工判断的事项"
+    },
+    "wait": {
+      "label": "等数据",
+      "note": "缺源数据，补完后自动重算"
+    },
+    "auto": {
+      "label": "自动处理中·已完成",
+      "note": "只显示数量"
+    }
+  },
+  "reasons": {
+    "t0_manual": {
+      "column": "decide",
+      "label": "T0 形式发票转人工",
+      "unit": "张",
+      "objectType": "invoice",
+      "desc": "形式发票按 票号（或报账单号）+ 金额 + 易税项目编号 匹配，零候选、多候选或易税项目编号冲突时不自动挂接，需人工指定对应易税明细行。",
+      "refs": [
+        {
+          "type": "fact",
+          "id": "F-374"
+        }
+      ]
+    },
+    "voucher_unbalanced": {
+      "column": "decide",
+      "label": "凭证借贷不平",
+      "unit": "张",
+      "objectType": "voucher",
+      "desc": "借方合计 ≠ 贷方合计（容差 0，差 1 分也阻断），不会写入 NCC，需人工核对分录。",
+      "refs": [
+        {
+          "type": "fact",
+          "id": "F-336"
+        },
+        {
+          "type": "decision",
+          "source": "app.json#thresholds.amountToleranceCents",
+          "text": "容差 0：任何差额均阻断"
+        }
+      ]
+    },
+    "relation_conflict": {
+      "column": "decide",
+      "label": "关联冲突",
+      "unit": "条",
+      "objectType": "mixed",
+      "desc": "同一张票命中多条候选，或已被其他单据/凭证占用，系统不自动确认，需人工指定关系。",
+      "refs": [
+        {
+          "type": "fact",
+          "id": "F-342"
+        }
+      ]
+    },
+    "amount_mismatch": {
+      "column": "decide",
+      "label": "三方金额不一致",
+      "unit": "单",
+      "objectType": "oa",
+      "desc": "OA 表单金额、发票合计、凭证明细行不严格相等（零容差），需人工核对差额来源。",
+      "refs": [
+        {
+          "type": "fact",
+          "id": "F-336"
+        },
+        {
+          "type": "fact",
+          "id": "F-316"
+        }
+      ]
+    },
+    "ocr_failed": {
+      "column": "decide",
+      "label": "附件识别失败",
+      "unit": "单",
+      "objectType": "oa",
+      "desc": "OA 附件 OCR 未识别出发票，需人工查看原件确认是否为发票。",
+      "refs": [
+        {
+          "type": "fact",
+          "id": "F-311"
+        }
+      ]
+    },
+    "oa_amount_unsourced": {
+      "column": "wait",
+      "label": "缺 OA 金额（标题与表单均无）",
+      "unit": "单",
+      "objectType": "oa",
+      "missing": "标题里没有金额，表单里也没有按配置口径可取的金额字段",
+      "after": "用户在《OA金额字段待定_样本》中指定该类单据取哪个表单字段，写入金额口径配置后重算三方勾稽；指定前保持阻断",
+      "desc": "2026-11-26 11:45 裁决：OA 金额优先取标题金额，标题无金额再按配置口径从表单字段取；都取不到阻断，不人工兜底。",
+      "refs": [
+        {
+          "type": "decision",
+          "source": "config/rules/oa-amount.json#decision",
+          "text": "先标题金额，再按配置的表单字段优先级取值；都取不到阻断"
+        }
+      ]
+    },
+    "seller_tax_pending": {
+      "column": "wait",
+      "label": "缺销方税号",
+      "unit": "张",
+      "objectType": "invoice",
+      "missing": "普通发票的销方税号（易税发票列表接口里的销方税号字段）",
+      "after": "补抓后按 发票号 + 开票日期 + 销方税号 三项重新匹配；仍为空则继续阻断",
+      "desc": "普通票缺销方税号不降级为两项匹配。",
+      "refs": [
+        {
+          "type": "fact",
+          "id": "F-375"
+        }
+      ]
+    },
+    "d5_missing": {
+      "column": "wait",
+      "label": "D5 缺源数据",
+      "unit": "张",
+      "objectType": "invoice",
+      "missing": "易税抵扣额 / 购买方信息 / 票种抵扣口径 等源数据",
+      "after": "源数据补齐后自动重算抵扣与闭环，不按比例或经验值兜底",
+      "desc": "D5 裁决：缺源数据一律阻断，不估算。",
+      "refs": [
+        {
+          "type": "fact",
+          "id": "F-173"
+        },
+        {
+          "type": "decision",
+          "source": "P2 裁决 D5",
+          "text": "缺源数据一律阻断"
+        }
+      ]
+    },
+    "invoice_short": {
+      "column": "wait",
+      "label": "发票未传齐",
+      "unit": "单",
+      "objectType": "oa",
+      "missing": "与单据结算金额相符的发票",
+      "after": "补传发票后自动进入采集与凭证环节",
+      "desc": "票面合计小于单据结算金额，状态停在待补票。",
+      "refs": [
+        {
+          "type": "decision",
+          "source": "config/rules/exceptions.json#invoice_short",
+          "text": "票额覆盖闸门"
+        }
+      ]
+    },
+    "invoice_not_in_yishui": {
+      "column": "wait",
+      "label": "有票但易税查不到",
+      "unit": "单",
+      "objectType": "oa",
+      "missing": "易税侧的发票记录",
+      "after": "上传并采集到易税后自动继续",
+      "desc": "本地有票、易税池里查不到。",
+      "refs": []
+    },
+    "oa_doc_not_found": {
+      "column": "wait",
+      "label": "报账单号在 OA 查不到",
+      "unit": "单",
+      "objectType": "oa",
+      "missing": "OA 已办列表里的对应单据",
+      "after": "单据办结并重新同步后自动关联",
+      "desc": "易税明细带报账单号，OA 已办没有这张单（超过在途宽限）。",
+      "refs": [
+        {
+          "type": "fact",
+          "id": "F-341"
+        }
+      ]
+    },
+    "out_of_scope": {
+      "column": "auto",
+      "label": "范围外·不处理",
+      "unit": "张",
+      "objectType": "invoice",
+      "grey": true,
+      "desc": "开票期间早于账簿起点的历史票，单独状态，不计入转人工、不进异常中心。",
+      "refs": [
+        {
+          "type": "fact",
+          "id": "F-374"
+        }
+      ]
+    }
+  },
+  "exceptionReason": {
+    "_note": "P2 exceptions.derive 的异常类型 → 原因键；未登记的类型单独成卡（列=decide）",
+    "amount_mismatch": "amount_mismatch",
+    "amount_missing": "oa_amount_unsourced",
+    "oa_amount_unsourced": "oa_amount_unsourced",
+    "deduction_missing": "d5_missing",
+    "deduction_type_conflict": "d5_missing",
+    "invoice_type_unregistered": "d5_missing",
+    "deduction_mismatch": "d5_missing",
+    "relation_ambiguous": "relation_conflict",
+    "invoice_key_conflict": "relation_conflict",
+    "invoice_used_elsewhere": "relation_conflict",
+    "ocr_failed": "ocr_failed",
+    "invoice_short": "invoice_short",
+    "invoice_not_in_yishui": "invoice_not_in_yishui",
+    "oa_doc_not_found": "oa_doc_not_found",
+    "voucher_unbalanced": "voucher_unbalanced"
+  },
+  "autoCounts": {
+    "inProgress": {
+      "label": "自动处理中"
+    },
+    "closed": {
+      "label": "已闭环"
+    },
+    "notApplicable": {
+      "label": "无需处理"
+    },
+    "outOfScope": {
+      "label": "范围外·不处理",
+      "grey": true
+    }
+  },
+  "closingChecklist": {
+    "steps": [
+      {
+        "key": "invoice_match",
+        "label": "发票匹配",
+        "reasons": [
+          "seller_tax_pending",
+          "t0_manual",
+          "relation_conflict"
+        ],
+        "short": "发票匹配"
+      },
+      {
+        "key": "deduction",
+        "label": "抵扣额齐全",
+        "reasons": [
+          "d5_missing"
+        ],
+        "short": "抵扣齐全"
+      },
+      {
+        "key": "balance",
+        "label": "借贷平衡（容差 0）",
+        "reasons": [
+          "voucher_unbalanced"
+        ],
+        "short": "借贷平衡"
+      },
+      {
+        "key": "writeback",
+        "label": "易税回写",
+        "statuses": [
+          "waiting_writeback"
+        ],
+        "short": "易税回写"
+      },
+      {
+        "key": "closure",
+        "label": "闭环无异常",
+        "reasons": [
+          "amount_mismatch",
+          "invoice_short",
+          "invoice_not_in_yishui",
+          "oa_doc_not_found",
+          "ocr_failed"
+        ],
+        "short": "闭环"
+      },
+      {
+        "key": "pl_close",
+        "label": "损益结转归零",
+        "ncc": [
+          "pl_"
+        ],
+        "nccExclude": [
+          "pl_5501",
+          "pl_report"
+        ],
+        "short": "损益归零"
+      },
+      {
+        "key": "cost_pair",
+        "label": "5501 成对归零",
+        "ncc": [
+          "pl_5501"
+        ],
+        "short": "5501成对"
+      },
+      {
+        "key": "inv1403",
+        "label": "原材料出库 1403",
+        "ncc": [
+          "inv1403_no_out"
+        ],
+        "short": "材料出库"
+      },
+      {
+        "key": "voucher_gap",
+        "label": "凭证号连续",
+        "ncc": [
+          "voucher_gap"
+        ],
+        "short": "凭证号连续"
+      },
+      {
+        "key": "dir_abnormal",
+        "label": "余额方向异常",
+        "ncc": [
+          "dir_abnormal"
+        ],
+        "short": "余额方向"
+      },
+      {
+        "key": "balance_idle",
+        "label": "余额停滞",
+        "ncc": [
+          "zombie_balance"
+        ],
+        "short": "余额停滞"
+      },
+      {
+        "key": "hang_notice",
+        "label": "挂账提醒",
+        "ncc": [
+          "vat_pending",
+          "vat_prepaid",
+          "ap_prepay",
+          "ar_advance"
+        ],
+        "short": "挂账提醒"
+      },
+      {
+        "key": "tax_payable",
+        "label": "应交税费222102-109归零",
+        "ncc": [
+          "tax_payable_102_109"
+        ],
+        "short": "应交税费"
+      }
+    ]
+  },
+  "chainSteps": [
+    {
+      "key": "oa",
+      "label": "OA"
+    },
+    {
+      "key": "invoice",
+      "label": "发票"
+    },
+    {
+      "key": "ncc",
+      "label": "NCC 凭证"
+    },
+    {
+      "key": "yishui",
+      "label": "易税"
+    },
+    {
+      "key": "writeback",
+      "label": "回写"
+    }
+  ],
+  "t0ManualReasons": {
+    "_note": "T0 转人工原因码 → 说明（口径同 tools/p2_compare.js）",
+    "invoice_no_invalid": "票号为黑名单无效值（“0”/空串等）",
+    "key_incomplete": "金额缺失",
+    "period_unknown": "期间不可知（命中行没有记账期间，也没有开票日期）",
+    "no_candidate": "无候选：没有 票号（或报账单号）+ 金额 全等且项目在白名单的易税明细行",
+    "multi_match": "去重后仍有多条候选",
+    "dedupe_tie": "同键多份抓取时间并列/缺失，无法取最新",
+    "pro_id_conflict": "关联单据/凭证推出的项目与明细行项目不一致"
+  }
+}

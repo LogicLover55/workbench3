@@ -1,0 +1,86 @@
+{
+  "version": "ledger-v1.0",
+  "note": "未认证进项票台账口径（2026-11-04 用户给的 Excel 模板）。本文件只描述'怎么认、怎么显示'，不算任何金额。",
+  "rateDisplay": {
+    "_note": "3.0 P2 外置：税率列仅展示用（不参与任何金额计算），反推值吸附到法定档位",
+    "brackets": [0.5, 1, 1.5, 3, 5, 6, 9, 10, 13],
+    "snapPercentPoints": 0.35,
+    "suffix": "%"
+  },
+  "companyFromTitle": {
+    "splitPattern": "[-－—]",
+    "maxLen": 40,
+    "mustMatchPattern": "公司|分公司|厂|中心|局",
+    "headRejectPattern": "单|流程|申请",
+    "headRejectLen": 4
+  },
+  "voucherTextTemplate": "{year}{period}{no}#",
+  "voucherTextParts": { "yearSuffix": "年", "periodSuffix": "月" },
+  "yishuiNote": "易税 operate_status（全语义见 rules/yishui-status.json）：01 已保存未采集 / 05 已采集待提交 / 10 已提交待验收 / 15 已验收待认证 / 18 提交认证中 / 19 取消认证中 / 20 已认证 / 25 已转出。只有 20、25 视为「不用再打印上交」；10、15 仍在待认证台账里（2026-11-06 纠正：旧口径把 10/15 当已认证，漏了 126 张、税额 5.46 万）。",
+  "needTax": true,
+  "needTaxNote": "税额为 0 的票不进未认证台账（没有可抵扣的进项，认证无意义）",
+  "proNameCompanyMap": {
+    "【示例建工】": "示例建工集团第二分公司",
+    "【电力】": "示例电力建设有限公司"
+  },
+  "companyNote": "台账「所属单位」优先取 OA 单据标题首段（形如 公司名-项目名-…）；无单据时退到易税明细行 pro_name 的方括号主体；都没有记「未关联」，不猜。",
+  "fallbackCompany": "未关联",
+  "columns": [
+    {
+      "key": "seq",
+      "label": "序号",
+      "width": 6
+    },
+    {
+      "key": "company",
+      "label": "所属单位",
+      "width": 22
+    },
+    {
+      "key": "voucherNo",
+      "label": "凭证号码",
+      "width": 16
+    },
+    {
+      "key": "invoiceNo",
+      "label": "发票号码",
+      "width": 24
+    },
+    {
+      "key": "invoiceDate",
+      "label": "开票日期",
+      "width": 12
+    },
+    {
+      "key": "certifyDate",
+      "label": "认证日期",
+      "width": 12
+    },
+    {
+      "key": "sellerName",
+      "label": "对方单位名称",
+      "width": 30
+    },
+    {
+      "key": "rate",
+      "label": "税率",
+      "width": 8
+    },
+    {
+      "key": "amount",
+      "label": "不含税金额",
+      "width": 16
+    },
+    {
+      "key": "tax",
+      "label": "税额",
+      "width": 14
+    },
+    {
+      "key": "total",
+      "label": "进项价税合计",
+      "width": 16
+    }
+  ],
+  "certifyDateNote": "认证日期留空由税务会计手填——本台账就是交给对方认证的清单；认证完成后易税状态变已认证，票自动退出本表。"
+}

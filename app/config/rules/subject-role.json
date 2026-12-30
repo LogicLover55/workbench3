@@ -1,0 +1,60 @@
+{
+  "version": "subject-role-v3",
+  "note": "科目性质判定口径（3.0 P2 从 2.1 rules/subjectRole.js 外置）。一张凭证该不该有发票看借方科目，不看流程类型。顺序敏感：codeRules 从上到下先命中先用。",
+  "pathSeparatorPattern": "[\\\\/]",
+  "labelJoiner": "·",
+  "pathRole": {
+    "合同履约成本": "cost", "工程施工": "cost", "机械作业": "cost", "劳务成本": "cost",
+    "原材料": "cost", "库存商品": "cost", "周转材料": "cost", "材料采购": "cost",
+    "主营业务成本": "cost", "其他业务成本": "cost", "制造费用": "cost", "生产成本": "cost",
+    "管理费用": "cost", "销售费用": "cost", "财务费用": "cost",
+    "在建工程": "cost", "固定资产": "cost", "无形资产": "cost", "研发支出": "cost", "开发成本": "cost",
+    "税金及附加": "cost", "所得税费用": "cost", "营业外支出": "cost",
+    "主营业务收入": "income", "其他业务收入": "income", "营业外收入": "income",
+    "投资收益": "income", "其他收益": "income", "公允价值变动损益": "income", "资产处置损益": "income",
+    "应付账款": "settle", "应付票据": "settle", "预收账款": "settle", "预付账款": "settle",
+    "其他应付款": "settle", "应付职工薪酬": "settle", "合同负债": "settle", "合同结算": "settle",
+    "其他应收款": "loan", "应收账款": "receivable", "应收票据": "receivable", "合同资产": "receivable",
+    "内部往来": "fund", "内部银行存款": "fund", "银行存款": "fund", "库存现金": "fund", "其他货币资金": "fund",
+    "应交税费": "tax", "待认证进项税额": "tax", "实收资本": "equity", "资本公积": "equity",
+    "盈余公积": "equity", "本年利润": "equity", "利润分配": "equity"
+  },
+  "codeRules": [
+    { "prefixes": ["1001", "1002", "1005", "1012"], "role": "fund" },
+    { "prefixes": ["1004"], "role": "fund" },
+    { "prefixes": ["2202", "2203", "2201", "2241", "2211", "1123"], "role": "settle" },
+    { "prefixes": ["1221"], "role": "loan" },
+    { "prefixes": ["1121", "1122", "1124", "1131"], "role": "receivable" },
+    { "prefixes": ["2221"], "role": "tax" },
+    { "prefixes": ["60"], "role": "income" },
+    { "prefixes": ["4", "5", "6"], "role": "cost" },
+    { "prefixes": ["14", "15", "16", "17"], "role": "cost" },
+    { "prefixes": ["2"], "role": "settle" },
+    { "prefixes": ["1", "3"], "role": "cost" }
+  ],
+  "fallbackRole": "other",
+  "costRole": "cost",
+  "fundRole": "fund",
+  "needInvoiceRoles": ["cost"],
+  "voucherRoleOrder": [
+    ["cost", "expense"], ["settle", "payment"], ["loan", "loan"], ["receivable", "receipt"],
+    ["fund", "fund"], ["income", "income"], ["tax", "tax"]
+  ],
+  "defaultVoucherRole": "other",
+  "creditSideRelax": {
+    "note": "2026-12-17：借方成本费用（入账类）、贷方资金往来（fund，如 内部往来\\内行存款 / 银行存款）的凭证，本质是内部资金转账/费用分摊，对应单据可能是转账通知单等资金类流程，不能只看借方限定关联单据类型 → 不再按科目口径限制 expected",
+    "debitRole": "expense",
+    "creditRoles": ["fund"]
+  },
+  "expected": {
+    "expense": ["report", "settle", "subcontract", "review"],
+    "payment": ["payment", "loan", "transfer"],
+    "loan": ["loan"],
+    "receipt": ["receipt"],
+    "fund": ["transfer", "payment", "loan"],
+    "income": [],
+    "tax": ["payment", "loan", "transfer"],
+    "other": []
+  },
+  "measureTail": ["结算额", "付款额", "发生额", "本次结算额", "数量", "金额", "单价", "税额"]
+}

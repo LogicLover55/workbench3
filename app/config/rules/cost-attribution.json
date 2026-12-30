@@ -1,0 +1,12 @@
+{
+  "version": "cost-attr-v3",
+  "note": "成本归属判定（3.0 P2 从 2.1 rules/costAttribution.js 外置）。证据优先级：成本归集部门 > 申请单位；顺序不可颠倒：电力先判（「示例电力建设有限公司第二分公司」同时含“示例电力”与“二分公司”）。",
+  "order": [
+    { "pattern": "【电力】|示例电力建设|示例电力", "scope": "out_of_scope", "reason": "electric" },
+    { "pattern": "【示例建工】|示例建工", "scope": "in_scope", "reason": "four_build" },
+    { "pattern": "二分公司|第二分公司", "scope": "in_scope", "reason": "four_build_branch2" }
+  ],
+  "evidence": { "costDept": "成本归集部门", "applyUnit": "申请单位" },
+  "applies": { "docNoPrefixes": ["CLSQD"], "titlePrefixes": ["【携程】"] },
+  "emptyEvidence": "表单无成本归集部门与申请单位"
+}

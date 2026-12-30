@@ -1,0 +1,191 @@
+{
+  "version": "oa-amount-v5",
+  "decision": "2026-11-26 11:45 用户裁决（修改 2026-11-25「只认表单字段」）：OA 金额优先取标题金额；标题无金额时，再按本文件 fieldPriority（按 process_type 配置）从表单字段抓取；标题与表单都取不到 → 阻断（oa_amount_unsourced），不人工兜底。规则层、读模型、单据详情三方对比统一用此口径。 【2026-11-26 13:38 按种类补充】见 kinds：携程差旅取表单「总金额合计」；付款（资金计划）取表单「金额」；其他类（盘点、外来函等）不需要金额，取不到不阻断，状态「无需金额」；其余种类取不到仍阻断，待系统启用后由用户指定字段（不猜）。",
+  "decisionHistory": [
+    {
+      "at": "2026-11-25",
+      "decision": "2026-11-25 用户裁决：OA 金额只认表单字段。原 title 来源 465 条改为从表单取值，187 条补抓表单，补抓后仍取不到的阻断（不再用标题金额、不人工兜底）。",
+      "supersededAt": "2026-11-26 11:45"
+    },
+    {
+      "at": "2026-11-26 11:45",
+      "decision": "优先取标题金额；标题无金额时再按配置口径从表单字段抓取"
+    },
+    {
+      "at": "2026-11-26 13:38",
+      "decision": "按单据种类补充 OA 金额口径（kinds）：携程差旅=总金额合计；付款（资金计划）=金额；其他（盘点、外来函等）=无需金额（不阻断、不进异常中心、不计入等数据）；其余取不到仍阻断"
+    }
+  ],
+  "sourceOrder": [
+    "title",
+    "form"
+  ],
+  "_sourceOrder_note": "取数顺序：先 title（标题金额），再 form（表单：已入库表单金额 → fieldPriority 表单字段）；不变量见 backend/app/config.js（title 必须在首位，不得含 manual）",
+  "allowedSources": [
+    "title",
+    "form"
+  ],
+  "title": {
+    "sourceCode": "title",
+    "pattern": "([\\d,]+(?:\\.\\d+)?)\\s*元",
+    "flags": "",
+    "group": 1,
+    "pick": "first",
+    "label": "标题金额",
+    "_note": "标题金额 = 标题中第一个「数字+元」（同 2.1 normalizers/oa.js titleAmount 正则，F-282）；解析成整数分，解析不了视为标题无金额"
+  },
+  "formSourceCodes": [
+    "form"
+  ],
+  "formStoredLabel": "表单金额（已入库）",
+  "formFieldLabel": "表单字段",
+  "_formSource_note": "标题无金额时：oa_document.amount_source 已是 form（v1 oa_form.json 表单金额）的直接采用；否则按下面的表单字段优先级取值",
+  "fieldPriority": {
+    "report": [
+      "receipt_total",
+      "total_amount"
+    ],
+    "settle": [
+      "settle_amount",
+      "settle_total"
+    ],
+    "subcontract": [
+      "settle_total",
+      "progress_amount",
+      "settle_amount"
+    ],
+    "loan": [
+      "receipt_total",
+      "loan_amount",
+      "amount_num"
+    ],
+    "payment": [
+      "pay_amount",
+      "receipt_total",
+      "amount_num"
+    ],
+    "transfer": [
+      "amount_num",
+      "total_amount"
+    ],
+    "receipt": [
+      "amount_num"
+    ],
+    "invoice": [
+      "invoice_apply_amount"
+    ],
+    "review": [
+      "amount_gross",
+      "contract_amount",
+      "total_amount"
+    ],
+    "operator_a": [
+      "amount_num",
+      "invoice_apply_amount"
+    ],
+    "other": []
+  },
+  "_priority_note": "field_key 取自 oa-field-map.json 规范键；大写金额（*_cn）不参与；字段值按字符串解析成整数分，解析不了视为没有",
+  "blockCode": "oa_amount_unsourced",
+  "blockLabel": "OA 金额待定（标题与表单均无）",
+  "_blockLabel_note": "P4 二次修订 2026-11-26 11:45：界面状态文案（/api/meta/labels#flags），与异常中心的 exceptions.json#oa_amount_unsourced 区分显示",
+  "labelFallback": true,
+  "_labelFallback_note": "field_key 为空的表单行按 oa-field-map.json#map 由中文标签换算规范键（唯一映射来源），不在代码里写中文标签",
+  "notRequired": {
+    "code": "oa_amount_not_required",
+    "label": "无需金额",
+    "_note": "2026-11-26 13:38：kinds[].onMissing=not_required 的种类取不到金额时的状态（不阻断、不进异常中心、不计入等数据），界面灰色标记，文案经 /api/meta/labels#flags 下发"
+  },
+  "kinds": {
+    "decidedAt": "2026-11-26 13:38",
+    "_note": "按单据种类覆盖通用口径（自上而下先命中先用）。match：processTypes 必须命中；docNoPattern / titlePattern 给了则至少命中一个。sourceOrder 只能取 allowedSources 的子集（不得含人工）；fieldNames 为表单中文字段名（逐字匹配 oa_document_field.field_name，去首尾空白）；useStored=true 表示指定字段取不到时再认已入库表单金额（oa_document.amount_source=form）；onMissing：block=阻断（oa_amount_unsourced）/ not_required=无需金额。未命中任何种类的单据沿用 sourceOrder + fieldPriority。",
+    "list": [
+      {
+        "key": "ctrip",
+        "label": "携程差旅",
+        "match": {
+          "processTypes": [
+            "report"
+          ],
+          "docNoPattern": "^CLSQD",
+          "titlePattern": "携程"
+        },
+        "sourceOrder": [
+          "form"
+        ],
+        "fieldNames": [
+          "总金额合计"
+        ],
+        "useStored": true,
+        "onMissing": "block",
+        "decision": "2026-11-26 13:38 用户口径：携程差旅取「总金额合计」字段（用户称此前已定过）",
+        "_check": "核对（test.db 34 张 CLSQD，均为 report）：表单字段名逐字为「总金额合计」（oa-field-map 规范键 total_amount），27 张抓到该字段；其中 11 张同时有「收款总金额」，二者逐张相等；其余 16 张「总金额合计」=0.00 且无「收款总金额」（公司直付，库内金额同为 0）；7 张未抓到任何表单字段，按 useStored 认已入库表单金额（v1 携程规则入库）。携程标题不含「数字+元」，不走标题（2.0 oa_view.js：携程单不走标题）。与既有记录差异：external-facts F-063 写的是「收款总金额」优先、回退 补助总金额/总金额合计——在 test.db 上两种取法逐张结果相同，按用户本次口径改为「总金额合计」，见 F-063 的 2026-11-26 13:38 注记。老模板（订票总金额，F-370）test.db 未出现。"
+      },
+      {
+        "key": "fund_plan",
+        "label": "付款（资金计划）",
+        "match": {
+          "processTypes": [
+            "payment"
+          ],
+          "docNoPattern": "^(XMBZJJHSQ|XMZJFPJHTZ)"
+        },
+        "sourceOrder": [
+          "form"
+        ],
+        "fieldNames": [
+          "金额"
+        ],
+        "useStored": false,
+        "onMissing": "block",
+        "decision": "2026-11-26 13:38 用户口径：付款（资金计划）取「金额」字段（F-376）",
+        "_check": "docNoPattern 与 process-classify.json#plate.paymentPlanDocNoPattern 一致（config.js 不变量）。test.db 11 张（XMBZJJHSQ 7、XMZJFPJHTZ 4）均未抓到表单「金额」字段（仅 1 张有「已发计划金额合计(含调整计划)」，不是用户指定字段，不取），因此仍阻断，待补抓表单后按「金额」取数；标题末尾数字（如 -2026-09-82,536）不带「元」，不认（见 reports/标题无元金额_待核实_20261126.xlsx）。"
+      },
+      {
+        "key": "bulk_material",
+        "label": "大宗材料验收单",
+        "match": {
+          "processTypes": [
+            "settle"
+          ],
+          "docNoPattern": "^ZYDZCL",
+          "titlePattern": "大宗材料验收单"
+        },
+        "sourceOrder": [
+          "form"
+        ],
+        "fieldNames": [
+          "实际金额合计"
+        ],
+        "useStored": true,
+        "onMissing": "block",
+        "decision": "2026-12-25 项目负责人口径：材料采购下的大宗材料验收单（ZYDZCL）按表单字段「实际金额合计」取数（如 ID0072=29,041,441.38）；取不到仍阻断。"
+      },
+      {
+        "key": "operator_a_seal",
+        "label": "经办人甲·公章使用审批表",
+        "match": {
+          "processTypes": [
+            "operator_a"
+          ],
+          "docNoPattern": "^GZSPBFQY",
+          "titlePattern": "公章使用审批表"
+        },
+        "onMissing": "not_required",
+        "decision": "2026-12-23 用户反馈：ID0058 处理列「需处理」与状态列「无需处理」冲突。公章使用审批表（经办人甲）只是用章审批，不需要金额；取不到不阻断（ID0058 标题与表单均无金额）。"
+      },
+      {
+        "key": "other",
+        "label": "其他（盘点、外来函等）",
+        "match": {
+          "processTypes": [
+            "other"
+          ]
+        },
+        "onMissing": "not_required",
+        "decision": "2026-11-26 13:38 用户口径：其他类（盘点、外来函等）不需要金额，取不到不阻断，状态为「无需金额」（F-377）",
+        "_check": "沿用通用 sourceOrder（标题→表单），取到的照常显示；取不到 → 无需金额。test.db other 30 张：标题取到 8（ZJLL）、无需金额 22（GZSY 12、GCPD 3、ZJLL 3、ZYDZCL 3、WLHSB 1）。"
+      }
+    ]
+  }
+}

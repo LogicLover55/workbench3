@@ -1,0 +1,21 @@
+{
+  "source": "yishui",
+  "baseUrl": "http://yishui.example.com:18080",
+  "ocr": {
+    "provider": "yishui",
+    "note": "R-10：复用现网易税 OCR 通道，不引入本地引擎"
+  },
+  "pool": {
+    "batchSize": 100,
+    "maxRows": 5000
+  },
+  "deduction": {
+    "autoSelectTypes": ["01", "31", "08", "51"],
+    "note": "R-01：可抵扣额只取易税 deductionAmount，不自算、不按税率推"
+  },
+  "writeback": {
+    "enabled": true,
+    "verifyAfterWrite": true,
+    "idempotentKey": "pk_voucher"
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "version": "oa-flow-layout-v1",
+  "note": "2026-12-25 项目负责人用户裁决：每种单据考虑的重点不同，不能全部按「需处理/进度/状态/凭证链」通用设计。非账务类流程（documentTypes：合同评审/经办人甲/其他，不进凭证、不开票、不需要处理）在 OA 单据列表改用业务信息列（documentColumns），详情只显示「主要信息 + OA 表单主要字段」，不显示凭证草稿/挂发票/处理进度/状态/打印视图；账务类流程保留处理/进度/状态/凭证链，详情顶部同样先给该类型的主要信息（summaryFields 按流程类型列出的字段 key，@ 开头为派生项：@flowType 流程类型 / @counterparty 对方单位 / @amountCents 金额 / @applicant 申请人 / @completedAt 日期）。formHideKeys 为详情完整表单里不展示的技术字段。",
+  "documentTypes": ["review", "operator_a", "other"],
+  "documentColumns": [
+    { "key": "contractNo", "label": "合同编号" },
+    { "key": "contractName", "label": "合同名称" },
+    { "key": "contractType", "label": "合同类型" },
+    { "key": "counterparty", "label": "对方单位" },
+    { "key": "amountCents", "label": "金额", "type": "money" },
+    { "key": "applicant", "label": "申请人" },
+    { "key": "completedAt", "label": "日期", "type": "date" }
+  ],
+  "summaryLabels": {
+    "@flowType": "流程类型",
+    "@counterparty": "对方单位",
+    "@amountCents": "金额",
+    "@applicant": "申请人",
+    "@completedAt": "日期"
+  },
+  "summaryFields": {
+    "report": ["@flowType", "@amountCents", "payee", "dept", "reason", "subsidy_total", "receipt_total", "offset_total", "doc_date", "@applicant"],
+    "settle": ["@flowType", "supplier", "contract_no", "contract_ref", "material_type", "qty", "settle_amount", "doc_date", "@applicant"],
+    "subcontract": ["@flowType", "@counterparty", "@amountCents", "contract_name", "contract_no", "settle_type", "progress_amount", "team", "year_month", "doc_date", "@applicant"],
+    "payment": ["@flowType", "@counterparty", "@amountCents", "payee_company", "pay_amount", "amount_num", "plan_month", "pay_method", "payee_acct_name", "bank_name", "payee_acct_no", "apply_date", "@applicant"],
+    "receipt": ["@flowType", "@amountCents", "apply_unit", "amount_num", "cost_category", "remark", "doc_date", "@applicant"],
+    "transfer": ["@flowType", "@amountCents", "transfer_month", "transfer_content", "transfer_kind", "amount_num", "code", "contact_unit", "remark", "doc_date", "@applicant"],
+    "loan": ["@flowType", "@counterparty", "@amountCents", "loan_purpose", "amount_num", "receipt_total", "payee_person", "org_project", "apply_unit", "doc_date", "@applicant"],
+    "invoice": ["@flowType", "@counterparty", "@amountCents", "invoice_apply_type", "invoice_apply_amount", "amount_net", "tax_amount", "vat_prepaid", "surtax", "doc_date", "@applicant"],
+    "review": ["@flowType", "contract_no", "contract_name", "contract_type", "@counterparty", "@amountCents", "tax_rate", "handler", "doc_date", "@applicant"],
+    "operator_a": ["@flowType", "@amountCents", "@applicant", "doc_date"],
+    "other": ["@flowType", "@counterparty", "@amountCents", "@applicant", "doc_date"]
+  },
+  "formHideKeys": ["ext_system", "ext_launch_id", "dup_approval", "doc_no", "code"],
+  "formMaxFields": 40,
+  "listColumns": {
+    "_note": "2026-12-28 项目负责人拍板形态 C（按流程换列）：各账务流程在 OA 列表选中该流程片时的业务列（首列「单号（副行 申请人·日期）」与尾列 金额/进度/状态/[打印] 由前端固定拼）。列取值由后端按 fields 候选键从 v3_oa_document_field 清洗后写 row.listFields（清洗/派生见 domain/rules/oaListFields.js）；derive=派生值（reportType 报销小类 / counterparty 对方单位 / invoiceSeller 发票销方 / receiptPlatformFee / receiptOrgFee 收工程款两项管理费）；type=money 的值为整数分；max=界面截断字数；suffix=显示后缀。2026-12-28 项目负责人口径：① 报销（零星/招待等）事由取 reason（差旅取 travel_reason）；② 付款「资金用途」取 usage_detail（银行付款申请单无此键则退 remark），不取摘要 summary；③ 材料采购不显示数量，显示对方公司名称（取发票销方 invoiceSeller，发票在易税采集后返回），供应商表单字段有实名才兜底；④ 收工程款显示两项管理费（规则见 receiptFeeRules）。2026-12-29 补缺（项目负责人：OA 流程里显示字段缺失的找原因补上）：各流程子表单缺键时的兜底口径——① titleKeywords 按标题关键词取固定值（小额材料借款申请单→材料借款、备用金补足表→备用金补足）；② titlePattern 按标题正则取事由（审批入账报销单）；③ yearMonth 年月优先取 fields（year_month/plan_month），否则 year+month 拼接，否则日期字段/单据日期取前 7 位（分包结算、付款计划年月）；④ monthNumber 月份优先取 fields（transfer_month），否则日期字段/单据日期取月份（转账月份）；⑤ reviewContractNo 取 refField 引用的合同评审单的 contract_no（大宗材料验收单无合同编号字段）；⑥ subtableField 取子表首行某列（大宗材料验收单材料类型=子表「材料信息」的「名称」）；⑦ fields 候选键按单据子类型补充（分包乙方退 supplier/builder、付款收款单位退开户名 acct_name）、fallback 退申请人（借款协议收款人）。",
+    "report": [
+      { "key": "reportType", "label": "报销类型", "derive": "reportType" },
+      { "key": "reason", "label": "事由", "fields": ["reason", "travel_reason"], "titlePattern": "审批入账报销单（易税）-[^-]+-[^-]+-(.+?)-\\s*[^-]+-[-\\d,]+元", "max": 30 },
+      { "key": "payee", "label": "报销人", "fields": ["payee"], "fallback": "applicant", "max": 12 }
+    ],
+    "payment": [
+      { "key": "payeeCompany", "label": "收款单位", "fields": ["payee_company", "acct_name"], "max": 24 },
+      { "key": "usage", "label": "资金用途", "fields": ["usage_detail", "remark"], "max": 24 },
+      { "key": "planMonth", "label": "计划年月", "derive": "yearMonth", "fields": ["plan_month"], "yearFields": ["year"], "monthFields": ["month"], "dateFields": ["doc_date", "apply_date"], "max": 10 }
+    ],
+    "invoice": [
+      { "key": "counterparty", "label": "对方单位", "derive": "counterparty", "max": 24 },
+      { "key": "invoiceType", "label": "票种", "fields": ["invoice_apply_type"], "max": 20 }
+    ],
+    "transfer": [
+      { "key": "content", "label": "转账内容", "fields": ["transfer_content", "remark"], "max": 30 },
+      { "key": "contactUnit", "label": "对方单位", "fields": ["contact_unit"], "max": 22 },
+      { "key": "month", "label": "月份", "derive": "monthNumber", "fields": ["transfer_month"], "dateFields": ["doc_date"], "suffix": "月", "max": 8 }
+    ],
+    "loan": [
+      { "key": "purpose", "label": "借款用途", "fields": ["loan_purpose"], "titleKeywords": [{ "contains": "小额材料借款申请单", "value": "材料借款" }, { "contains": "备用金补足表", "value": "备用金补足" }], "max": 16 },
+      { "key": "payee", "label": "收款人", "fields": ["payee_person", "payee_company"], "fallback": "applicant", "max": 24 }
+    ],
+    "receipt": [
+      { "key": "remark", "label": "款项说明", "fields": ["remark"], "max": 24 },
+      { "key": "platformFee", "label": "上交平台管理费", "derive": "receiptPlatformFee", "type": "money" },
+      { "key": "orgFee", "label": "上交二分机关管理费", "derive": "receiptOrgFee", "type": "money" }
+    ],
+    "settle": [
+      { "key": "contractNo", "label": "合同编号", "derive": "reviewContractNo", "refField": "合同评审", "fields": ["contract_no"], "max": 20 },
+      { "key": "materialType", "label": "材料类型", "derive": "subtableField", "subtable": "材料信息", "subtableField": "名称", "fields": ["material_type"], "max": 12 },
+      { "key": "supplier", "label": "对方公司名称", "derive": "invoiceSeller", "fallbackField": "supplier", "max": 24 }
+    ],
+    "subcontract": [
+      { "key": "settleType", "label": "结算类型", "fields": ["settle_type"], "max": 14 },
+      { "key": "partyB", "label": "乙方", "fields": ["party_b", "supplier", "builder"], "max": 24 },
+      { "key": "yearMonth", "label": "年月", "derive": "yearMonth", "fields": ["year_month"], "yearFields": ["year"], "monthFields": ["month"], "dateFields": ["settle_date", "doc_date"], "max": 10 }
+    ]
+  },
+  "listIdentity": {
+    "_note": "2026-12-28 项目负责人：OA 列表去副行改单行后的前置列（日期 / 单号 / 发起人）。dateFirst=日期在单号前（同项目计息、待发转账）；applicantTypes=在单号后追加「发起人」的账务流程（报销人=发起人，不显示；开票/收工程款发起人固定为本人，不显示）。",
+    "dateFirst": true,
+    "applicantTypes": ["payment", "transfer", "loan", "settle", "subcontract"]
+  },
+  "listValueClean": {
+    "_note": "列表关键字段清洗口径：先去掉开头的【撤回-重新审批】/【驳回-重新审批】等前缀（2026-12-28 项目负责人：这类前缀没有意义不显示、不解析）；命中 unknownPattern 的占位值丢弃；pkPattern 的档案 PK 丢弃。",
+    "stripPrefixPattern": "^【(?:撤回|驳回)[^】]*】[-—－]?\\s*",
+    "unknownPattern": "未确定|未确认|待定",
+    "pkPattern": "^[0-9a-f]{32}$"
+  },
+  "receiptFeeRules": {
+    "_note": "2026-12-28 项目负责人：收工程款列表显示「上交平台管理费」（OA 表单无键列「其他」的金额，表单已扣；松岭 1.5%）与「上交二分机关管理费」（自行计算：收款总额 = 转出金额 + 其他，× 机关费率，四舍五入到分；松岭 4.5%）。未配费率的账簿不计算、显示 --。",
+    "platformFieldName": "其他",
+    "platformRatePctByBook": { "proj_a": 1.5 },
+    "orgRatePctByBook": { "proj_a": 4.5 }
+  }
+}

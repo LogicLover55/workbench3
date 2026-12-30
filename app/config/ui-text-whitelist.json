@@ -1,0 +1,23 @@
+{
+ "version": "ui-text-whitelist-v1",
+ "decision": "2026-11-26 11:45 用户要求（P4 二次修订第 5 点）：界面英文全部翻译为中文；保留系统名、单据号、科目码与常见键名/格式名。tests/frontend/i18n.test.js 据此检查 frontend/src 用户可见文本不得出现白名单外的英文单词（连续 2 个以上拉丁字母）。",
+ "words": [
+  "NCC",
+  "OA",
+  "NC",
+  "ID",
+  "Excel",
+  "PDF",
+  "Ctrl",
+  "Alt",
+  "Enter",
+  "Esc",
+  "Tab",
+  "Shift",
+  "Chrome",
+  "MB"
+ ],
+ "_words_note": "系统名 NCC / OA、浏览器名 Chrome；ID；文件格式 Excel / PDF；快捷键键名 Ctrl / Alt / Enter / Esc / Tab / Shift（键帽上就是这些字）。单个字母（J、K、T0、D5 这类代码）不算英文单词。 2026-12-05：NC 为 OA 单据模板名（NC-普通委托付款申请）前缀，属系统单据名，放行。2026-12-08：MB 是文件大小单位（8MB 上传上限），不是英文单词，放行；其余计量与后缀已改为中文（240×140 毫米、发票票面）。",
+ "patterns": [],
+ "_patterns_note": "需要按格式放行的代码（如单据号前缀）写正则；目前为空，不放行任何英文单词"
+}

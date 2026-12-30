@@ -1,0 +1,96 @@
+{
+  "__doc": "凭证模板契约（voucher-template-v1）。本文件以 _ 开头，不参与模板匹配，仅作字段说明与示例。真实模板放同目录，文件名任意，必须含 processType。P5-1 阶段由人工按此结构填写科目与辅助核算，程序不猜科目。",
+  "version": "voucher-template-v1",
+  "__fields": {
+    "processType": "必填。与 config/rules/process-types.json 的 types 键一致（11 类）",
+    "label": "展示名",
+    "sourceType": "落 voucher_draft.source_type，如 expense_invoice / contract_settlement",
+    "voucherDateFrom": "固定值 generated_today（2026-11-12 用户第 1 条铁律）：制单日期一律＝生成当天，期间跟着当天走。禁止写 completed_at / business_date / manual 等其他来源，代码也不读本字段（buildHeader 直接取 lib/date#todayLocal）。要记到别的月份只能由用户在草稿里手改「制单日期」",
+    "summaryTemplate": "摘要模板，可用占位符见 __placeholders",
+    "lines": "分录行数组，至少一行；借贷必须平衡（±2 分）",
+    "lines[].side": "debit | credit",
+    "lines[].subjectCode": "NCC 科目编码。⚠️ 科目 PK 不跨账簿通用，此处只写编码，运行时按 book 解析 PK",
+    "lines[].subjectName": "科目名称（展示与校验用）",
+    "lines[].amountFrom": "金额来源：cost_net（Σ价税合计 − Σ**易税抵扣额**，费用科目行用）/ vat_deductible（Σ**易税抵扣额**，进项税行用，配 skipIfZero）/ invoice_net（Σ价税合计−Σ票面税额）/ invoice_tax（Σ票面税额）/ invoice_total（Σ价税合计）/ invoice_amount（Σ不含税额）/ deductible（Σ易税抵扣额）/ oa_amount（单据金额）/ fixed",
+    "lines[].fixedCents": "amountFrom=fixed 时必填，单位分",
+    "lines[].aux": "辅助核算取值，如 { \"project\": \"{book}\", \"department\": \"{department}\" }",
+    "lines[].requireAux": "必填辅助核算项名数组；缺值即 blockers.aux_missing",
+    "lines[].summaryTemplate": "行摘要模板，缺省用凭证级 summaryTemplate",
+    "checks.requireBalanced": "默认 true；false 仅用于调试，生产禁用",
+    "template": "推荐填。模板键，等于 process-types.json 里该流程的 voucherTemplate（如 report → expense_invoice）。只有 processType 一个键时也可用 processType 作键。",
+    "variants": "可选。同一流程类型按单据特征分流（报销 → 招待/差旅/车辆/零星）。按数组顺序匹配，首个命中生效；不填 variants 时整份模板的 lines 直接生效。",
+    "variants[].when": "匹配条件（**AND 语义**：声明了的条件必须全部满足，数组内部是 OR）。titlePrefix（标题前缀）/ docNoPrefix（单据号前缀）/ keywords（标题包含）/ all（全部包含）/ amountLtCents（单据金额小于，单位分）/ amountGteCents（大于等于）。变体顺序即优先级，首个命中生效。一个条件都没声明视为不命中。",
+    "variants[].lines": "该变体的分录行，结构同 lines。",
+    "default": "可选。所有变体都不命中时使用；lines 为空数组表示无法归类，由第 5 项检查阻断（template_unmatched），不用猜的科目。",
+    "lines[].skipIfZero": "true 时金额为 0 的行整行丢弃（普票不拆税时用）",
+    "lines[].aux.cashFlow": "现金流项目代码，如 QAW（购买商品、接受劳务支付的现金）。报销口径：借方行挂，贷方不挂。",
+    "counterpartyFrom": "可选。客商名称来源。invoice_seller = 取关联发票的销方名称（材料结算用；同一单多张票且销方不同时不自动取，需人工确认）",
+    "invoiceScope": "可选。说明该变体只看哪部分发票。personal_paid_only = 携程差旅只取个人支付发票明细，补助部分无票",
+    "_when_semantics": "2026-11-01 语义变更：原实现为「任一条件命中即返回」，无法表达「辅材 且 金额<2万」的组合，且后加的金额条件会被前面的标题条件抢先短路。现改为 AND，既有模板每变体只写一类条件，结果等价。"
+  },
+  "__placeholders": [
+    "{docNo}",
+    "{title}",
+    "{applicant}",
+    "{department}",
+    "{project}",
+    "{book}",
+    "{processType}",
+    "{invoiceCount}",
+    "{amount}",
+    "{summary}",
+    "{reason}",
+    "{counterparty}",
+    "{reserver}"
+  ],
+  "__status": "P5-1：已配 expense_invoice（报销：携程/招待/车辆/差旅/零星 5 变体）、material_purchase（材料结算：主材/辅材/小型机具 × 2 万分档 6 变体）。subcontract/payment 未配，按 template_missing 阻断。",
+  "__example": {
+    "version": "voucher-template-v1",
+    "processType": "expense_invoice",
+    "label": "费用报销（发票类）",
+    "sourceType": "expense_invoice",
+    "voucherDateFrom": "generated_today",
+    "summaryTemplate": "报销-{applicant}-{docNo}",
+    "lines": [
+      {
+        "side": "debit",
+        "subjectCode": "5602001",
+        "subjectName": "管理费用-办公费",
+        "amountFrom": "invoice_amount",
+        "aux": {
+          "project": "{book}",
+          "department": "{department}"
+        },
+        "requireAux": [
+          "project"
+        ],
+        "summaryTemplate": "{title}"
+      },
+      {
+        "side": "debit",
+        "subjectCode": "22210101",
+        "subjectName": "应交税费-应交增值税-进项税额",
+        "amountFrom": "deductible",
+        "aux": {},
+        "requireAux": []
+      },
+      {
+        "side": "credit",
+        "subjectCode": "224101",
+        "subjectName": "其他应付款-个人",
+        "amountFrom": "invoice_total",
+        "aux": {
+          "project": "{book}",
+          "person": "{applicant}"
+        },
+        "requireAux": [
+          "project"
+        ]
+      }
+    ],
+    "checks": {
+      "requireBalanced": true
+    }
+  },
+  "__deduction_rule": "抵扣额唯一来源是易税的 deductionAmount（invoice.deductible_cents）。易税接税局接口，不需要也不允许按票种自行判断或自算。易税算 0 = 不可抵 = 税额留成本；算多少就拆多少。抵扣额未确认（null）时 computeLines 拒绝渲染（reason=deduction_missing），不按 0 处理。"
+}

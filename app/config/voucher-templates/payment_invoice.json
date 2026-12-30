@@ -1,0 +1,65 @@
+{
+  "version": "voucher-template-v1",
+  "template": "payment_invoice",
+  "processType": "payment",
+  "label": "付款（委托付款 / 银行付款）",
+  "sourceType": "payment",
+  "voucherDateFrom": "generated_today",
+  "_source": "借方科目优先取 OA「普通委托付款申请表」表单里带的科目（表单每行写着如 220202 应付账款/劳务费）；表单没带时才按用途词回退到本模板的默认科目。贷方固定 100501 内部往来\\内行存款，客商辅助=示例建工集团第二分公司（库内 106 张凭证一致）。口径来源：ncc-voucher-entry §借款/付款、库内已记账付款凭证 7 张。",
+  "_scope": "付款不涉及发票，金额取 OA 单据金额（= 收款总金额）。劳务费类科目（22020202）在 NCC 需「客商+班组」双辅助，本表只带客商，落库后请在草稿里补班组再写 NCC。",
+  "variants": [
+    {
+      "key": "reserve",
+      "label": "项目备用金",
+      "when": {
+        "usage": [
+          "项目备用金",
+          "备用金"
+        ]
+      },
+      "debitCode": "101201",
+      "debitName": "其他货币资金\\外埠存款",
+      "debitAux": false,
+      "cashFlow": false,
+      "note": "备用金调拨=资金内部划转，借方挂外埠存款，不挂客商、不挂现金流"
+    },
+    {
+      "key": "labor",
+      "label": "劳务费",
+      "when": {
+        "usage": [
+          "劳务费"
+        ]
+      },
+      "debitCode": "22020202",
+      "debitName": "应付账款\\劳务费\\付款额",
+      "debitAux": true,
+      "cashFlow": true,
+      "note": "劳务费付款：冲应付账款\\劳务费\\付款额；NCC 需客商+班组双辅助"
+    },
+    {
+      "key": "other",
+      "label": "其他费用",
+      "when": {
+        "usage": [
+          "其他应付",
+          "其他费用"
+        ]
+      },
+      "debitCode": "22029902",
+      "debitName": "应付账款\\其他费用\\付款额",
+      "debitAux": true,
+      "cashFlow": true,
+      "note": ""
+    }
+  ],
+  "default": {
+    "key": "unmatched",
+    "label": "其他费用（未识别用途）",
+    "debitCode": "22029902",
+    "debitName": "应付账款\\其他费用\\付款额",
+    "debitAux": true,
+    "cashFlow": true,
+    "note": "用途明细没命中任何变体时的兜底：按「应付账款\\其他费用\\付款额」预填，请在草稿里核对后改成实际科目"
+  }
+}

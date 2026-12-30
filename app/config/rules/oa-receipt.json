@@ -1,0 +1,96 @@
+{
+  "version": "oa-receipt-v1",
+  "label": "收款 → 公司内部资金转账审批表（OA 草稿）",
+  "_source": "2026-12-18 用户需求：OA 流程板块「税金」后新增「收款」页签，按填写的收款金额发起公司内部资金转账审批表（只暂存到 OA 草稿箱）。字段取自 OA 实际新增页（模板 OAID0002）与本地 4 张历史单 ID0070 / 202607008 / 202609008 / 202610014。",
+  "_rule": "转出金额（小写）= 收款金额 − 其他；其他（上交平台管理费）= 收款金额 × 比例，四舍五入到分；扣款明细其余 8 项恒为 0；备注 = XX项目工程款；转款用途「往来款」为表单固定文字。",
+  "templateId": "OAID0002",
+  "addUrl": "http://www.oa.example.com/km/review/km_review_main/kmReviewMain.do?method=add&fdTemplateId=OAID0002",
+  "processType": "receipt",
+  "titleKeyword": "公司内部资金转帐审批表",
+  "defaultRatio": 1.5,
+  "ratioRange": {
+    "min": 0,
+    "max": 100
+  },
+  "remarkSuffix": "项目工程款",
+  "purpose": "往来款",
+  "fields": {
+    "unitId": "fd_3c3fdb45a8a5a0.id",
+    "unitName": "fd_3c3fdb45a8a5a0.name",
+    "date": "fd_3c3fda3b34af1e",
+    "code": "fd_3c3fda470e4d6c",
+    "toBank": "fd_3c3fda4c10bc7c",
+    "fromBank": "fd_3c3fda499c11f2",
+    "toAcct": "fd_3c3fda4bb1df04",
+    "fromAcct": "fd_3c3fda4a001f8c",
+    "amount": "fd_3c3fda4a8e1110",
+    "amountUpper": "fd_3c3fdb792f262e",
+    "remark": "fd_3c3fda2fecd06e",
+    "wage": "fd_3c3fda4dff3e28",
+    "social": "fd_3c3fdbdcd3254c",
+    "loan": "fd_3c3fdbda09ea9a",
+    "lease": "fd_3c3fdbdc565afa",
+    "fuel": "fd_3c3fdbda86d77e",
+    "asset": "fd_3c3fdbdbeb0cf0",
+    "device": "fd_3c3fdbdadc6766",
+    "deposit": "fd_3c3fdbdb7459ba",
+    "other": "fd_3c3fdbdd5c99de"
+  },
+  "fieldLabels": {
+    "unitId": "申请单位",
+    "date": "日期",
+    "code": "编号",
+    "toBank": "转入开户行",
+    "fromBank": "转出开户行",
+    "toAcct": "转入账号",
+    "fromAcct": "转出账号",
+    "amount": "小写",
+    "amountUpper": "大写",
+    "remark": "备注",
+    "wage": "工资",
+    "social": "社保",
+    "loan": "内部借款本金或利息",
+    "lease": "车辆租赁",
+    "fuel": "加油卡及ETC",
+    "asset": "固定资产/周转料具",
+    "device": "检测设备租赁费",
+    "deposit": "退保证金",
+    "other": "其他"
+  },
+  "_zeroDetails": "扣款明细中除「其他」外的 8 项恒填 0（历史 4 张单一致）",
+  "zeroFields": [
+    "wage",
+    "social",
+    "loan",
+    "lease",
+    "fuel",
+    "asset",
+    "device",
+    "deposit"
+  ],
+  "_books": "申请单位（OA 部门）与备注简称按当前账簿取：备注 = short + 项目工程款（如 松岭项目工程款）。deptId 取自 OA 组织/历史单据：松岭来自历史审批表 ID0070，其余三个项目来自 OA 同类项目部门的所属部门/填制单位字段。",
+  "books": {
+    "proj_a": {
+      "short": "松岭",
+      "unitName": "示例发电改造项目",
+      "deptId": "OAID0018"
+    },
+    "proj_b": {
+      "short": "竹溪",
+      "unitName": "示例客户A竹溪100MW风电项目",
+      "deptId": "OAID0019"
+    },
+    "proj_c": {
+      "short": "梅园",
+      "unitName": "梅园新岭农林光互补光伏项目",
+      "deptId": "OAID0011"
+    },
+    "proj_d": {
+      "short": "枫林",
+      "unitName": "示例43MW光伏项目",
+      "deptId": "OAID0020"
+    }
+  },
+  "signFdAttId": "OAID0014",
+  "_signNote": "该模板暂存时 OA 校验「请添加个人签章再进行提交！」：表单无签章控件时，填表脚本往页面 fileIds 注入兜底个人签章附件（与委托付款/转账通知单同一张，<本地路径> 与 tool-a 已验证）"
+}

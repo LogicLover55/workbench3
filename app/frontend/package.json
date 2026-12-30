@@ -1,0 +1,6 @@
+{
+  "name": "workbench3-frontend",
+  "private": true,
+  "type": "module",
+  "description": "财务工作台 3.0 前端（Vue 3，无构建：原生 ES 模块 + 本地 vendor/vue.esm-browser.prod.js）"
+}

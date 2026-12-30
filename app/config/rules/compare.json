@@ -1,0 +1,48 @@
+{
+  "version": "compare-v1.0",
+  "note": "P8-2 易税 × NCC 比对口径。2026-11-07 核对实际余额表后确认：1.0 代码里写的 22211106 在任何账簿都不存在，勿沿用。松岭账簿只有 222115 待认证进项税额（无 22211101）；梅园/泽林有 22211101；竹溪暂无税额科目。科目口径按账簿配，缺配的账簿比对时直接提示「该账簿无进项税额科目」，不猜。",
+  "incomeSubjectCodes": [
+    "6001"
+  ],
+  "outputTaxSubjectCodes": [
+    "22211107"
+  ],
+  "inputTaxSubjectCodes": {
+    "proj_a": [
+      "222115"
+    ],
+    "proj_c": [
+      "22211101",
+      "222115"
+    ],
+    "proj_d": [
+      "22211101",
+      "222115"
+    ],
+    "proj_b": []
+  },
+  "cost": {
+    "includePrefix": [
+      "5",
+      "6"
+    ],
+    "excludeCodes": [
+      "6001",
+      "6051",
+      "6101",
+      "6111",
+      "6301",
+      "22211101"
+    ],
+    "note": "成本比对只取易税成本费用表中「有金额的最末级科目」，父级不引用；NCC 侧按同编号科目精确等值。"
+  },
+  "purchase": {
+    "periodSource": "yishuiBookPeriod",
+    "taxBasis": "deductibleTypesOnly",
+    "note": "进项归期口径（2026-11-08 用户定）：易税侧按「已提交的所属期」yishui_invoice_line.book_period 归月，不按开票日期 —— 当月开票不一定当月入账。已提交 = 排除 01 未采集 / 05 已采集待提交。一张票多行取最新一条（MAX(id)）。税额口径（2026-11-12 修正）：易税侧只加总可抵扣票种的税额，票种白名单取 rules.deduction.deductibleTypes；普票（32）/形式发票（T0）/其他票据（95）票面即使有税额也不可抵扣，NCC 按价税合计全额进成本不拆税，若计入会凭空造出差异（松岭 6/7/8 月分别虚高 457.89 / 586.81 / 316.18，剔除后与 NCC 仅剩跨月冲回重记的 ±747.79）。",
+    "submittedStatusesRef": "yishui-status.json#submitted",
+    "_d3": "D3 2026-11-25：易税“已提交”以 yishui-status.json 为准 [10,15,20]，本文件不再保留自己的集合"
+  },
+  "toleranceCents": 0,
+  "toleranceNote": "F-336 2026-11-25：容差一律 0"
+}

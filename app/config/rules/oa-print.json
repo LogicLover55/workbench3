@@ -1,0 +1,94 @@
+{
+  "version": "oa-print-v2",
+  "label": "审批视图打印（凭证附件用）",
+  "_source": "2026-12-24 用户需求：借款、内部资金转账、付款、收工程款、开票五类单据需要打印审批后的视图作为凭证附件；纸张固定 241×139.7mm 横向（NC打印，与凭证纸、发票大小一致）；借款/内部资金转账/收工程款/付款缩放为一张纸；开票申请表明细 ≤5 行缩放为一张、>5 行允许多张；必须用无头 Chrome，不占用用户正在使用的 9222 浏览器。",
+  "_rule": "直接打开打印页 URL（method=print&fdId=..&s_print=<模板id>，跳过审批视图页→点打印→选模板弹窗；打不开时自动回退为视图页点打印流程）→ 等正文容器/字体/图片就绪且高度稳定 → 打印媒体下二分找能装进 1 页的最大缩放（1.0→0.35 步长 0.05）→ Page.printToPDF 按 241×139.7mm 横向、默认边距 0.4in、无页眉页脚导出；开票明细行数 >5 时固定 0.6 缩放、允许多页。生成结果按 fdId+模板+口径版本+单据戳（source_hash/source_updated_at/updated_at）落盘缓存（默认 24h）：命中缓存直接换票据返回（毫秒级）；OA 单据列表加载时后台按页预热可打印单据（用户点击优先，可打断预热）；?force=1 跳过缓存强制重生成。",
+  "docTypes": ["loan", "transfer", "payment", "receipt", "invoice", "interest"],
+  "typeLabels": {
+    "loan": "借款",
+    "transfer": "内部资金转账",
+    "payment": "付款",
+    "receipt": "收工程款",
+    "invoice": "开票",
+    "interest": "项目计息"
+  },
+  "paper": {
+    "shortMm": 139.7,
+    "longMm": 241,
+    "landscape": true,
+    "marginIn": 0.4
+  },
+  "scale": {
+    "max": 1,
+    "min": 0.35,
+    "step": 0.05
+  },
+  "singlePageTypes": ["loan", "transfer", "receipt", "payment"],
+  "invoice": {
+    "rowsHeaderText": "物品名称",
+    "rowFirstCellPattern": "^\\d+$",
+    "rowMinCells": 3,
+    "fitMaxRows": 5,
+    "multiScale": 0.6
+  },
+  "templates": {
+    "loan": "默认打印模板",
+    "paymentEntrust": "示例建工打印视图",
+    "paymentApply": "默认打印模板"
+  },
+  "templateIds": {
+    "loan": "OAID0015",
+    "paymentEntrust": "OAID0016",
+    "paymentApply": "OAID0017"
+  },
+  "paymentKinds": [
+    { "key": "paymentEntrust", "name": "委托付款", "docNoPrefixes": ["PTWTFKSQ"] },
+    { "key": "paymentApply", "name": "付款申请单", "docNoPrefixes": ["FKYHYH"] }
+  ],
+  "ui": {
+    "viewUrl": "http://www.oa.example.com/km/review/km_review_main/kmReviewMain.do?method=view&fdId={fdId}&s_css=default",
+    "printUrl": "http://www.oa.example.com/km/review/km_review_main/kmReviewMain.do?method=print&fdId={fdId}&s_print={sPrint}&s_css=default",
+    "printUrlMarker": "method=print",
+    "printButtonText": "打印",
+    "templateRadioName": "switch_print",
+    "okButtonText": "确定",
+    "mainContentSelector": ".lui_print_main_content",
+    "toolbarSelector": ".lui_widget_btn_txt",
+    "directTimeoutMs": 8000,
+    "settleMaxMs": 900,
+    "settleStableMs": 120
+  },
+  "cache": {
+    "enabled": true,
+    "dir": "data/oa_print_cache",
+    "ttlHours": 24
+  },
+  "prewarm": {
+    "enabled": true,
+    "maxPerPage": 6,
+    "failureBackoffMs": 300000
+  },
+  "headless": {
+    "port": 9333,
+    "profileDir": "../runtime/print_profile",
+    "chromeCandidates": [
+      "<本地路径> Files/Google/Chrome/Application/chrome.exe",
+      "<本地路径> Files (x86)/Google/Chrome/Application/chrome.exe"
+    ],
+    "cookieSourcePort": 9222,
+    "cookieDomainKeyword": "oa-example",
+    "windowSize": "1600,1000",
+    "startupTimeoutMs": 20000,
+    "navTimeoutMs": 40000,
+    "dialogTimeoutMs": 8000,
+    "printPageTimeoutMs": 15000,
+    "lockWaitMs": 6000,
+    "idleCloseMs": 600000,
+    "toolTimeoutMs": 180000
+  },
+  "file": {
+    "nameSuffix": "审批视图",
+    "outDir": "tmp/oa_print_view",
+    "lockDir": "data/oa_print"
+  }
+}

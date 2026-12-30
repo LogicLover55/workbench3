@@ -1,0 +1,15 @@
+{
+  "source": "oa",
+  "mode": "incremental",
+  "lookbackDays": 3,
+  "projects": [
+    "proj_a",
+    "proj_b",
+    "proj_c",
+    "proj_d"
+  ],
+  "projectFilterStage": "before_insert",
+  "processTypes": [],
+  "assertOnEmpty": true,
+  "note": "OA 侧无项目过滤参数，抓取拉全量已办结，入库前按 project 白名单过滤（手册 §3.1 S1）。2026-11-11 加入梅园、枫林43MW；枫林靠 books.json 的 exclude 排除 490MW 风电升压站"
+}

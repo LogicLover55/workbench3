@@ -1,0 +1,47 @@
+{
+  "version": "match-v1.0",
+  "note": "匹配腿优先（手册 §4.5）。附件票号 100 → 单据号 95 → 金额勾稽 80 → 继承 70；金额多解 60 不自动确认",
+  "legs": [
+    {
+      "name": "auto_attach",
+      "label": "附件票号",
+      "confidence": 100,
+      "enabled": true
+    },
+    {
+      "name": "auto_docno",
+      "label": "单据号=keepNo",
+      "confidence": 95,
+      "enabled": true
+    },
+    {
+      "name": "auto_amount",
+      "label": "金额勾稽（唯一）",
+      "confidence": 80,
+      "enabled": true
+    },
+    {
+      "name": "auto_amount_ambiguous",
+      "label": "金额勾稽（多解）",
+      "confidence": 60,
+      "enabled": true,
+      "autoConfirm": false
+    },
+    {
+      "name": "inherit_v1",
+      "label": "继承 v1 关系",
+      "confidence": 70,
+      "enabled": true
+    }
+  ],
+  "thresholds": {
+    "amountToleranceCents": 0,
+    "dateWindowDays": 60,
+    "minAutoConfirmConfidence": 70,
+    "_note": "F-336 2026-11-25：容差一律 0"
+  },
+  "conflict": {
+    "invoiceBoundElsewhere": "block",
+    "note": "发票已绑定其他凭证/单据时不重复关联（v1 ys_pk_bind 的 boundElsewhere 规则）"
+  }
+}

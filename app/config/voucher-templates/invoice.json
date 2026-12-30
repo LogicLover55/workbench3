@@ -1,0 +1,127 @@
+{
+  "version": "voucher-template-v1",
+  "template": "invoice",
+  "processType": "invoice",
+  "label": "开票（开票申请表 → 销项凭证 + 应承担税金凭证）",
+  "sourceType": "invoice_oa",
+  "voucherDateFrom": "generated_today",
+  "_source": "2026-11-20 用户第 3 条，依据 <本地路径>），按工作台能力调整。历史实证：10期19号+20号（1 票 5 行 + 税金 5 行）、11期32号+33号（2 票 8 行 + 税金 5 行）。",
+  "_biz_rule": "开票仍等流程结束再抓（不像收工程款/转账那样放行未结束流程）。生成时产出**两张草稿**：开票凭证 + 应承担税金凭证。",
+  "_scope": "排除经办人甲（走独立流程 oa-operator_a-invoice）。多张票不合并成一组三行 —— 每张票独立三行，行摘要带品名区分。",
+  "attachment": null,
+  "_attachment_note": "开票凭证 附单据数＝发票张数+1（由渲染按实际票数算）；税金凭证固定 1。",
+  "taxAttachment": 1,
+  "defaultGoods": "工程服务",
+  "counterpartyByBook": {
+    "proj_a": "示例环保有限公司"
+  },
+  "partyShortByBook": {
+    "proj_a": "示例电力示例能源"
+  },
+  "_counterparty_note": "甲方客商：优先取单据里的「合同对方名称」，取不到按账簿配置。摘要里的简称（历史用「示例电力示例能源」）同理可配。",
+  "groups": {
+    "invoice": {
+      "label": "开票凭证",
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "1122010101",
+          "name": "应收账款\\应收工作量款\\报工作量\\工作量收入",
+          "amountFrom": "ticket_total",
+          "aux": [
+            "counterparty",
+            "project"
+          ]
+        },
+        {
+          "side": "credit",
+          "subjectCode": "146202",
+          "name": "合同结算\\价款结算",
+          "amountFrom": "ticket_net",
+          "aux": [
+            "counterparty",
+            "project"
+          ]
+        },
+        {
+          "side": "credit",
+          "subjectCode": "22211107",
+          "name": "应交税费\\应交增值税.\\销项税额.",
+          "amountFrom": "ticket_tax",
+          "aux": []
+        },
+        {
+          "side": "debit",
+          "subjectCode": "14620101",
+          "name": "合同结算\\收入结转\\报产值",
+          "amountFrom": "sum_ticket_net",
+          "aux": []
+        },
+        {
+          "side": "credit",
+          "subjectCode": "600101",
+          "name": "主营业务收入\\建筑服务",
+          "amountFrom": "sum_ticket_net",
+          "aux": []
+        }
+      ]
+    },
+    "tax": {
+      "label": "应承担税金凭证",
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "222112",
+          "name": "应交税费\\未交增值稅",
+          "amountFrom": "oa_vat_burden",
+          "aux": []
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222102",
+          "name": "应交税费\\应交城市维护建设税",
+          "amountFrom": "surtax_city",
+          "aux": [
+            "project"
+          ]
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222103",
+          "name": "应交税费\\教育费附加",
+          "amountFrom": "surtax_edu",
+          "aux": [
+            "project"
+          ]
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222104",
+          "name": "应交税费\\地方教育费附加",
+          "amountFrom": "surtax_local_edu",
+          "aux": [
+            "project"
+          ]
+        },
+        {
+          "side": "credit",
+          "subjectCode": "100501",
+          "name": "内部往来\\内行存款",
+          "amountFrom": "vat_burden_plus_surtax",
+          "aux": [
+            "counterparty"
+          ]
+        }
+      ]
+    }
+  },
+  "_tax_note": "D5 2026-11-25：附加税三项（城建/教育费附加/地方教育费附加）只认 OA 源明细，缺即阻断，不按 7%/2% 拆、不倒挤；三项之和须与「应承担的附加税费」严格相等。F-227：开票缺税额不按 9% 倒算，阻断。",
+  "_cashflow_note": "税金凭证 4 个借方行挂现金流「支付的各项税费」（QAY），由 rules/cashflow.js 按 2221 前缀自动补，金额合计＝100501 贷方发生额。开票凭证不涉及货币资金，不挂。",
+  "_prepay_note": "预缴增值税/异地其他税费不在这两张凭证里 —— 预缴未交不录，等实际缴税后按「开发票预缴税款」另做一张（借 222113 预交增值税 + 附加税 + 222109 所得税 / 贷 101201 外埠存款，10期28号实证）。",
+  "surtaxFields": {
+    "city": "surtax_city",
+    "edu": "surtax_edu",
+    "localEdu": "surtax_local_edu",
+    "_note": "OA 表单需补抓的三项字段（规范键），未抓到时税金凭证阻断"
+  }
+}

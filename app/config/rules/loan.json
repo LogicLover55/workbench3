@@ -1,0 +1,57 @@
+{
+  "version": "loan-v3",
+  "decision": "D6 2026-11-25：写死在代码里的人员和单位例外（项目负责人 / 示例客户G / 示例人员A）一律外置到本文件，行为不变；代码不得再出现任何人名、公司名。",
+  "_source": "原 2.1 voucher-templates/loan.json#loan + rules/voucherRender.js#LOAN_CFG_DEFAULT（已删除代码默认值，缺项即启动失败）。口径：收款人是公司→应付账款按用途末级+客商；不是公司→122111 职工借款+人员；示例客户G是公司也记职工借款（09 期 52 号实证）；贷方按单笔金额与 thresholdCents 比较，高于记内行存款（客商=第二分公司），不高于记外埠存款。",
+  "staffSubject": { "code": "122111", "name": "其他应收款\\职工借款" },
+  "staffOnlyKeywords": ["示例客户G"],
+  "_staffOnly_note": "F-217：收款人命中这些关键词的公司也按职工借款记 122111",
+  "knownPersons": ["示例人员A"],
+  "_knownPersons_note": "D6：这些名字出现在「供应商收款人」字段里时一律按自然人（职工借款）处理。与 orgSuffixKeywords 判定结果一致，仅显式化，行为不变",
+  "orgSuffixKeywords": ["公司", "集团", "厂", "店", "商行", "中心", "事务所", "合作社", "批发部", "经营部", "门市部", "超市", "银行", "保险", "学校", "医院", "研究院", "工程队", "劳务队", "部", "站", "所", "局", "院", "社"],
+  "companySubjectMap": [
+    { "keywords": ["材料", "混凝土", "建材", "五金", "钢材", "木业", "砂石", "水泥"], "code": "22020302", "name": "应付账款\\材料款\\付款额" },
+    { "keywords": ["人工", "劳务", "工资", "建设", "工程", "建筑"], "code": "22020202", "name": "应付账款\\劳务费\\付款额" },
+    { "keywords": ["租赁", "机械租赁"], "code": "22020502", "name": "应付账款\\租赁费\\付款额" }
+  ],
+  "companySubjectDefault": { "code": "22029902", "name": "应付账款\\其他费用\\付款额" },
+  "thresholdCents": 500000,
+  "_credit_note": "2026-12-27 用户裁决（2a）：收款方是公司（非 staffOnlyKeywords、非 selfTransfer）默认贷方记 creditOver（内行存款），不再看 5000 元阈值；个人收款方仍按 thresholdCents 比较；示例客户G仍走 creditForceOverKeywords。人工可在编辑器用「内行存款↔外埠存款」按钮切换（config/rules/voucher-switch.json#loan）。",
+  "creditOver": { "code": "100501", "name": "内部往来\\内行存款", "companyAux": true },
+  "creditUnder": { "code": "101201", "name": "其他货币资金\\外埠存款", "companyAux": false },
+  "creditForceOverKeywords": ["示例客户G"],
+  "_creditForceOver_note": "收款人命中时贷方不看金额，一律内行存款（松岭 09/52、10/18 实证）",
+  "selfTransfer": {
+    "applicants": ["项目负责人"],
+    "_note": "F-192：本人借款=内行存款划外埠存款（备用金卡）的内部调拨，不记职工借款、不受 thresholdCents 限制",
+    "debit": { "code": "101201", "name": "其他货币资金\\外埠存款", "companyAux": false },
+    "credit": { "code": "100501", "name": "内部往来\\内行存款", "companyAux": true }
+  },
+  "agreement": {
+    "docNoPattern": "^JKXY",
+    "summaryPrefix": "项目从机关借款",
+    "debit": { "code": "100501", "name": "内部往来\\内行存款", "companyAux": true },
+    "credit": { "code": "100502", "name": "内部往来\\内部借款", "companyAux": true },
+    "_aux_note": "2026-11-13 更正：100501/100502 历史行 100% 挂客商（NCC 10022 校验）；2.1 模板 debit.companyAux=false 与 voucherRender 注释矛盾，3.0 以历史凭证与 NCC 校验为准"
+  },
+  "reserve": {
+    "docNoPattern": "^BYJBZ",
+    "summary": "付项目备用金",
+    "debit": { "code": "101201", "name": "其他货币资金\\外埠存款", "companyAux": false },
+    "credit": { "code": "100501", "name": "内部往来\\内行存款", "companyAux": true }
+  },
+  "purposeGuess": [
+    { "pattern": "材料", "purpose": "材料借款" },
+    { "pattern": "人工|劳务", "purpose": "人工费借款" },
+    { "pattern": "租赁|机械", "purpose": "租赁费借款" }
+  ],
+  "purposeClean": {
+    "labelPattern": "^[\\s\\S]*?借款用途\\s*[:：]\\s*",
+    "sentenceSplitPattern": "[。；;\\n]",
+    "clauseSplitPattern": "[，,]",
+    "trimPattern": "^[\\s:：，,。.、-]+|[\\s:：，,。.、-]+$",
+    "maxLen": 12,
+    "suffix": "借款",
+    "noSuffixPattern": "款$"
+  },
+  "summary": { "single": "付{target}{purpose}", "defaultPurpose": "借款", "merged": "付{applicant}借款等{n}笔" }
+}

@@ -1,0 +1,344 @@
+'use strict';
+/**
+ * P7-#9 / #13  从 NCC 刷新凭证分录
+ *   #9  POST /api/vouchers/:id/refresh-lines        参数取自本地凭证（id → book/period/no）
+ *   #13 POST /api/settings/refresh-voucher-lines    参数直接取请求体（book/period/no[/year]）
+ *
+ * 等价移植对象：
+ *   - #9  2.1 controllers/vouchers.js#refreshLines → services/voucherDraftService.js#refreshLines
+ *         → spawnSync tools/refresh_voucher_lines.js --book --period --no --year
+ *   - #13 2.1 controllers/settings.js#refreshVoucherLines（同一个工具，参数来源不同）
+ *
+ * 实现选择（需审计确认，已记入报告）：
+ *   任务书写"复用 ncc_real.js 的 voucherSearch/voucherByPk 读接口"。实测两者都**不是**卡片接口：
+ *   voucherByPk 只回凭证头（期间/号/合计/摘要），voucherSearch 只回列表行，都拿不到分录明细。
+ *   分录明细必须走 NCC 的卡片查询（`pageType:'card'` + `data.voucher.details`），这套解析在 3.0 自己
+ *    vendored 的 `backend/fetchers/v1/ncc_query.js#voucherCards` 里（P0.5 迁入的 v1 副本，2.1 的
+ *   refresh_voucher_lines.js 用的就是它）。因此这里**复用该函数**，不另写一份卡片解析——卡片布局会漂移
+ *   （dir 从 [52] 漂到 [51]，负数金额踩过坑），重写一遍等于把坑再踩一遍。
+ *   代价：它读的是 `~/.workbuddy/.../ncc_session.json`（共享会话文件），不是 ncc_real 的"当场借会话"。
+ *   会话过期时的报错由 v1 客户端给出，本模块原样透出并提示"先点刷新 NCC 会话"。
+ *
+ * 安全阀（照抄 2.1 工具）：
+ *   ① 写前按 pk 核对：本地 pk 与 NCC 卡片 pk 不同 → 拒绝写入（凭证号重排，必须先按 PK 定位）
+ *   ② 借贷必须平衡且非空，否则拒绝写入
+ *   ③ 只在 apply:true 时写；写前落 operation_log（before/after 全量分录摘要）
+ */
+const dbm = require('../repo/db');
+const { cfg, withWriteTx, now, logOperation, err } = require('../localwrite/_core');
+
+const S = v => (v == null ? '' : String(v));
+const cents = (l, keys) => { for (const k of keys) if (l[k] != null && l[k] !== '') return Number(l[k]); return 0; };
+
+function parseLines(card) {
+  return (card.lines || []).map(l => {
+    const drYuan = cents(l, ['debit']);
+    const crYuan = cents(l, ['credit']);
+    const dr = Math.round(drYuan * 100);
+    const cr = Math.round(crYuan * 100);
+    const dir = l.dir || (dr ? '借' : (cr ? '贷' : null));
+    const code = S(l.code || l.subject || '');
+    return {
+      direction: dir, subject_code: code || null, subject_name: null,
+      subject_path: l.subject_path || l.subject || null,
+      summary: l.summary || null,
+      debit_cents: dir === '借' ? dr : (dr || 0),
+      credit_cents: dir === '贷' ? cr : (cr || 0),
+      aux_json: l.auxList ? JSON.stringify(l.auxList) : null,
+      line_date: l.date || null,
+    };
+  });
+}
+
+function brief(rows) {
+  return rows.map(l => `${l.line_no}|${l.direction}|${l.subject_code}|借${l.debit_cents}|贷${l.credit_cents}`);
+}
+
+async function doRefresh({ book, period, no, year, apply }) {
+  require('../gateway/runtime').assertNoExternal();
+  const p2 = String(period).padStart(2, '0');
+  const yr = Number(year) || new Date().getFullYear();
+
+  const dB = dbm.open(cfg());
+  let v; let before;
+  try {
+    v = dB.prepare(`SELECT id, pk_voucher, book, fiscal_year, period, voucher_no, summary
+      FROM v3_ncc_voucher_active WHERE book=? AND CAST(period AS INTEGER)=? AND CAST(voucher_no AS INTEGER)=?`)
+      .get(book, Number(p2), Number(no));
+    if (!v) throw err('NOT_FOUND', `本地找不到凭证：${book} ${yr}-${p2}/${no}`);
+    before = dB.prepare(`SELECT line_no, direction, subject_code, subject_path, summary, debit_cents, credit_cents, aux_json
+      FROM ncc_voucher_line WHERE voucher_id=? ORDER BY line_no`).all(v.id);
+  } finally { dB.close(); }
+
+  // NCC 卡片查询（v1 副本，2.1 同一工具用的就是它）
+  const qNcc = require('../fetchers/v1/ncc_query');
+  let r;
+  try { r = await qNcc.voucherCards({ book, year: yr, period: p2, numStart: Number(no), numEnd: Number(no) }); }
+  catch (e) {
+    const m = String(e && e.message || e);
+    throw err('NCC_QUERY_FAILED', /session|登录|401|会话/i.test(m)
+      ? `NCC 会话不可用（先在设置页点「刷新 NCC 会话」）：${m}` : `NCC 卡片查询失败：${m}`);
+  }
+  const card = (r && r.vouchers || [])[0];
+  if (!card) throw err('NCC_NO_RESULT', `NCC 未返回 ${book} ${yr}-${p2}/${no} 的凭证卡片（该期间/号在 NCC 侧可能不存在）`);
+  if (S(card.pk) !== S(v.pk_voucher)) {
+    throw err('CONFLICT_VERSION', `PK 不一致：本地 ${v.pk_voucher} / NCC ${card.pk}（凭证号已重排，需按 PK 定位后再刷新，不能按号覆盖）`);
+  }
+
+  const lines = parseLines(card);
+  const sumDr = lines.reduce((n, l) => n + (l.debit_cents || 0), 0);
+  const sumCr = lines.reduce((n, l) => n + (l.credit_cents || 0), 0);
+  if (!lines.length) throw err('BLOCKED_BY_CHECK', 'NCC 卡片没有分录，拒绝写入（避免把本地分录清空）');
+  if (sumDr !== sumCr) throw err('BLOCKED_BY_CHECK', `NCC 卡片借贷不平（借 ${sumDr} 分 / 贷 ${sumCr} 分），拒绝写入`);
+
+  const out = {
+    ok: true, apply, version: 'p7-refresh-lines-v1', action: 'refresh-voucher-lines',
+    book, year: yr, period: p2, no: Number(no), voucherId: v.id, pk: v.pk_voucher,
+    localBefore: brief(before), nccAfter: lines.map((l, i) => `${i + 1}|${l.direction}|${l.subject_code}|借${l.debit_cents}|贷${l.credit_cents}`),
+    // 2026-12-14（用户第 3 批）：「重拉本月」要出变化前后对比，光有 brief 字符串没法比出"哪一行变了"。
+    //   这里额外带出结构化分录行（纯附加字段，brief/原有字段一字不动，单张刷新的消费方不受影响）。
+    localBeforeRows: before, nccRows: lines,
+    counts: { localLines: before.length, nccLines: lines.length, sumDr, sumCr },
+  };
+  if (!apply) return out;
+
+  withWriteTx((db) => {
+    db.prepare('DELETE FROM ncc_voucher_line WHERE voucher_id=?').run(v.id);
+    const ins = db.prepare(`INSERT INTO ncc_voucher_line (voucher_id,line_no,direction,subject_path,subject_code,subject_name,summary,debit_cents,credit_cents,aux_json,line_date)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+    lines.forEach((l, i) => ins.run(v.id, i + 1, l.direction, l.subject_path, l.subject_code, l.subject_name, l.summary, l.debit_cents, l.credit_cents, l.aux_json, l.line_date));
+    logOperation(db, {
+      operationType: 'refresh_voucher_lines', objectType: 'voucher', objectId: v.id,
+      before: { lines: brief(before) },
+      after: { lines: out.nccAfter, at: now(), source: 'ncc voucherCards', pk: v.pk_voucher },
+    });
+  });
+  const dB2 = dbm.open(cfg());
+  try {
+    const afterRows = dB2.prepare(`SELECT line_no, direction, subject_code, subject_path, summary, debit_cents, credit_cents, aux_json
+      FROM ncc_voucher_line WHERE voucher_id=? ORDER BY line_no`).all(v.id);
+    out.localAfterRows = afterRows;
+    out.localAfter = brief(afterRows);
+  } finally { dB2.close(); }
+  return out;
+}
+
+async function refreshLines({ params, body }) {
+  const id = Number(params.id);
+  if (!Number.isInteger(id) || id <= 0) throw err('PARAM_INVALID', '凭证 id 非法');
+  const dB = dbm.open(cfg());
+  let v;
+  try {
+    v = dB.prepare('SELECT id, book, fiscal_year, period, voucher_no FROM v3_ncc_voucher_active WHERE id=?').get(id);
+    if (!v) throw err('NOT_FOUND', `凭证不存在或已消失（vanished）：${id}`);
+  } finally { dB.close(); }
+  return doRefresh({ book: v.book, period: v.period, no: v.voucher_no, year: v.fiscal_year, apply: (body || {}).apply === true });
+}
+
+async function refreshVoucherLinesByParams({ body }) {
+  const b = body || {};
+  const book = String(b.book || '').trim();
+  const period = String(b.period || '').trim();
+  const no = String(b.no == null ? '' : b.no).trim();
+  if (!/^[a-z]{2,20}$/i.test(book)) throw err('PARAM_INVALID', 'book 应为账簿字母 key（如 proj_a）');
+  if (!/^\d{1,2}$/.test(period)) throw err('PARAM_INVALID', 'period 应为 1-2 位数字');
+  if (!/^\d{1,6}$/.test(no)) throw err('PARAM_INVALID', 'no 应为 1-6 位凭证号数字');
+  const out = await doRefresh({ book, period, no: Number(no), year: b.year, apply: b.apply === true });
+  // 路由中文标签叫"批量刷新"，实际一次只刷一张（2.1 也是如此，调研报告 §#13 已指出）
+  out.note = '本接口一次只刷新一张凭证（路由标签"批量"有误导性，2.1 原实现同样是单张）';
+  return out;
+}
+
+/** 单次「按期间重拉」的凭证张数上限：兜底防误点全库，超过就要求按账簿分批 */
+const PERIOD_MAX = 300;
+
+/**
+ * 2026-12-14（用户第 1 条）POST /api/v3/vouchers/refresh-period —— 「重拉本月」按钮。
+ *
+ * 与逐张刷新**同一套实现**（复用 doRefresh：PK 一致性校验、借贷平衡校验、审计日志一条不少），
+ * 只是把"该期间本地全部未消失凭证"排成队列逐张跑。用途：NCC 里改过分录/拆过行，或凭证号被重排。
+ *
+ * 参数：{ period: 'YYYY-MM', book?: 'proj_a', apply: true, trigger: 'ui' }
+ *   - 不给 book = 该期间所有在库账簿；
+ *   - apply:false 只比对不写（前端默认走 apply:true，因为动作就叫"重拉"）；
+ *   - 必须带 trigger:'ui'：这条会真去翻 NCC，防测试/脚本误触。
+ * 返回：{ ok, period, total, changed, unchanged, failed:[{book,period,no,code,message}], items:[...], sync:{...}, ms }
+ *   2026-12-15：apply=true 时先自动执行 NCC 号段同步（syncDaily.daily sources:['ncc']），
+ *   sync 字段为号段同步摘要（fetched/inserted/updated/vanishedMarked/ms）；同步失败直接 SYNC_FAILED 中止。
+ *   changed 用「写前本地分录 vs 写后本地分录」比，口径与 operation_log 的 before/after 完全一致。
+ *   2026-12-14 第 3 批：items 只放「有变化 + 失败」，未改动只进 unchanged 计数（116 张全列没人看）；
+ *   有变化项带 changes:[{kind:'changed'|'added'|'removed', before, after}] 逐行对比，前端直接渲染两栏。
+ */
+/**
+ * 2026-12-14（用户第 3 批）：分录行差异 —— 「重拉本月」结果面板只列有变化的凭证，
+ * 且每张要把**改前 / 改后**逐行列出来，人不用自己开详情逐张对。
+ *   比较键 = 方向 + 科目码 + 借贷金额 + **辅助核算**（line_no 由序号决定，不参与比较）。
+ *   前四项与 brief() 同口径；辅助核算只在这里参与比较 —— 因为重拉是整行覆盖，辅助不同就是真不同，
+ *   不比较它会出现「面板说没变、库里辅助其实被改了」。brief() 本身保持原样（审计日志/单张刷新消费方不变）。
+ *   kind: changed（同行内容不同）/ added（NCC 多出来的行）/ removed（NCC 侧没了的行）。
+ */
+function money(cents) { return (Math.round(Number(cents) || 0) / 100).toFixed(2); }
+/** 辅助核算归一化：库里是 JSON 字符串（["客商：X","项目：Y"]），NCC 卡片解析出的也是同一个数组。
+ *  null / '' / '[]' / 解析失败统一当空；排序后比较与展示，避免只因顺序不同就报"有变化"。 */
+function auxList(l) {
+  const raw = l && l.aux_json;
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw.map(S).filter(Boolean).sort();
+  try {
+    const a = JSON.parse(String(raw));
+    if (Array.isArray(a)) return a.map(x => S(x && (x.name || x.text) || x)).filter(Boolean).sort();
+    if (a == null) return [];
+  } catch (e) { /* 非 JSON 就当单条文本 */ }
+  return [S(raw)].filter(Boolean);
+}
+const auxKey = l => auxList(l).join('\u0001');
+const auxText = l => auxList(l).join('；');
+function lineText(l) {
+  const dir = S(l.direction) || (Number(l.debit_cents) ? '借' : '贷');
+  const subj = S(l.subject_code) || S(l.subject_path) || '（无科目）';
+  const amt = dir === '借' ? money(l.debit_cents) : money(l.credit_cents);
+  const aux = auxText(l);
+  const sm = S(l.summary) ? `｜${S(l.summary).slice(0, 24)}` : '';
+  return `${dir} ${subj} ${amt}${sm}${aux ? `〔${aux}〕` : ''}`;
+}
+function diffLines(beforeRows, afterRows) {
+  const b = beforeRows || [];
+  const a = afterRows || [];
+  const baseKey = l => `${S(l.direction)}|${S(l.subject_code)}|${Number(l.debit_cents) || 0}|${Number(l.credit_cents) || 0}`;
+  const keyOf = l => `${baseKey(l)}|${auxKey(l)}`;
+  const out = [];
+  for (let i = 0, n = Math.max(b.length, a.length); i < n; i++) {
+    const bl = b[i]; const al = a[i];
+    if (!bl) { out.push({ kind: 'added', before: '', after: lineText(al) }); continue; }
+    if (!al) { out.push({ kind: 'removed', before: lineText(bl), after: '' }); continue; }
+    if (keyOf(bl) !== keyOf(al)) {
+      // auxOnly：方向/科目/金额都一样，只有辅助核算变了 —— 面板上要能一眼看出来是"辅助"这一档
+      out.push({ kind: 'changed', auxOnly: baseKey(bl) === baseKey(al), before: lineText(bl), after: lineText(al) });
+    }
+  }
+  return out;
+}
+
+/**
+ * 2026-12-15：重拉前先同步 NCC 凭证号段（按 PK 更新 voucher_no / 标 vanished）。
+ *   为什么：NCC 删/插凭证会把同期间后续凭证号整体重排，本地仍按旧号段存；
+ *   直接按 (book, period, no) 去刷会被 PK 一致性校验全拒（12-15 实测：删 12 期 11 号后
+ *   39 张里 29 张 CONFLICT_VERSION，见 doRefresh 第 85 行）。
+ *   复用现有「立即同步」的 NCC 源（localwrite/syncDaily.js#daily sources:['ncc']）：
+ *   同一套 ncc_pk_sync + upsertVouchers（按 pk 改写 voucher_no）+ detectVanished，不另造逻辑。
+ */
+async function defaultNccSync({ year, trigger } = {}) {
+  const syncDaily = require('../localwrite/syncDaily');
+  return syncDaily.daily({ body: { apply: true, sources: ['ncc'], year, trigger: trigger || 'ui' } });
+}
+
+/** 把 daily({sources:['ncc']}) 的返回压成结果面板能显示的一行摘要（同步失败直接抛 SYNC_FAILED） */
+function summarizeNccSync(r) {
+  const res = r && r.results && r.results.ncc;
+  if (!res) {
+    const errs = ((r && r.errors) || []).map(e => `${(e && (e.label || e.source)) || ''}：${String((e && e.message) || e).slice(0, 200)}`);
+    throw err('SYNC_FAILED', `NCC 号段同步未返回结果${errs.length ? '：' + errs.join('；') : ''}`);
+  }
+  return {
+    ok: true,
+    fetched: Number(res.fetched) || 0,
+    inserted: Number(res.inserted) || 0,
+    updated: Number(res.updated) || 0,
+    vanishedMarked: Number((res.vanished && res.vanished.marked) || 0),
+    vanishedRevived: Number((res.vanished && res.vanished.revived) || 0),
+    indexFailed: (res.indexFailed || []).length,
+    cardsFail: (res.cardsFail || []).length,
+    ms: Number(res.ms) || 0,
+  };
+}
+
+async function refreshPeriod({ body, _deps } = {}) {
+  const b = body || {};
+  const m = /^(\d{4})-(\d{2})$/.exec(String(b.period || '').trim());
+  if (!m) throw err('PARAM_INVALID', 'period 应为 YYYY-MM（如 2026-12）');
+  const apply = b.apply === true;
+  if (apply && b.trigger !== 'ui') throw err('FORBIDDEN', '强制重拉必须带 trigger:"ui"（防脚本误触）');
+  const fy = Number(m[1]);
+  const pm = Number(m[2]);
+  const book = String(b.book || '').trim() || null;
+
+  // 2026-12-15（用户要求，一步到位）：点「重拉本月」先自动同步 NCC 号段，再重拉分录。
+  //   仅 apply=true 触发；apply=false 的只比对保持纯读（不联网、不写库）。
+  //   号段同步失败 → 直接 SYNC_FAILED 中止，不做任何分录写入（避免又跑出 29 张混合失败）。
+  let sync = null;
+  if (apply) {
+    const syncer = (_deps && typeof _deps.syncNcc === 'function') ? _deps.syncNcc : defaultNccSync;
+    let r;
+    try { r = await syncer({ year: fy, trigger: b.trigger || 'ui' }); }
+    catch (e) {
+      const code = e && e.code ? `${e.code}：` : '';
+      throw err('SYNC_FAILED', `重拉前同步 NCC 凭证号段失败，未开始重拉分录（本地分录未改动）：${code}${String((e && e.message) || e).slice(0, 300)}`);
+    }
+    sync = summarizeNccSync(r);
+  }
+
+  const dB = dbm.open(cfg());
+  let list;
+  try {
+    list = (book
+      ? dB.prepare(`SELECT book, period, voucher_no FROM v3_ncc_voucher_active
+          WHERE fiscal_year=? AND CAST(period AS INTEGER)=? AND book=? ORDER BY book, CAST(voucher_no AS INTEGER)`).all(fy, pm, book)
+      : dB.prepare(`SELECT book, period, voucher_no FROM v3_ncc_voucher_active
+          WHERE fiscal_year=? AND CAST(period AS INTEGER)=? ORDER BY book, CAST(voucher_no AS INTEGER)`).all(fy, pm));
+  } finally { dB.close(); }
+
+  const period = `${m[1]}-${m[2]}`;
+  const head = { ok: true, apply, version: 'p7-refresh-period-v1', action: 'refresh-voucher-period', period, book, sync };
+  const syncNote = sync
+    ? `；重拉前已同步 NCC 号段：查回 ${sync.fetched} 张、新增 ${sync.inserted}、更新号段/主数据 ${sync.updated}、标消失 ${sync.vanishedMarked}`
+    : '';
+  if (!list.length) return { ...head, total: 0, changed: 0, unchanged: 0, failed: [], items: [], message: `${period} 本地没有凭证，无需重拉${syncNote}` };
+  if (list.length > PERIOD_MAX) {
+    throw err('PARAM_LIMIT', `${period} 有 ${list.length} 张凭证，超过单次上限 ${PERIOD_MAX} 张，请按账簿分批重拉`);
+  }
+
+  const t0 = Date.now();
+  let changed = 0, unchanged = 0;
+  const failed = [];
+  const items = [];
+  for (const v of list) {
+    const title = `${v.book} ${String(v.period).padStart(2, '0')} 期 第 ${v.voucher_no} 号`;
+    try {
+      const r = await doRefresh({ book: v.book, period: v.period, no: v.voucher_no, year: fy, apply });
+      const beforeRows = r.localBeforeRows || [];
+      const afterRows = apply ? (r.localAfterRows || []) : (r.nccRows || []);
+      const changes = diffLines(beforeRows, afterRows);
+      // 未改动的不再逐张列（116 张全列没人看），只进计数
+      if (!changes.length) { unchanged++; continue; }
+      changed++;
+      const nChanged = changes.filter(c => c.kind === 'changed').length;
+      const nAuxOnly = changes.filter(c => c.kind === 'changed' && c.auxOnly).length;
+      const nAdded = changes.filter(c => c.kind === 'added').length;
+      const nRemoved = changes.filter(c => c.kind === 'removed').length;
+      const bits = [nChanged ? `${nChanged} 行内容不同${nAuxOnly ? `（其中 ${nAuxOnly} 行仅辅助核算不同）` : ''}` : '',
+        nAdded ? `${nAdded} 行新增` : '', nRemoved ? `${nRemoved} 行作废` : ''].filter(Boolean);
+      items.push({
+        title, ready: true, stateText: apply ? '已重写' : '有差异',
+        summary: `本地 ${beforeRows.length} 行 → ${apply ? '重写后' : 'NCC 现值'} ${afterRows.length} 行：${bits.join('、')}`,
+        changes,
+      });
+    } catch (e) {
+      const code = e.code || 'INTERNAL';
+      const message = String(e.message || '').slice(0, 300);
+      failed.push({ book: v.book, period: String(v.period), no: v.voucher_no, code, message });
+      items.push({ title, ready: false, stateText: '失败', blockers: [`${code}：${message}`] });
+    }
+  }
+  const summary = { total: list.length, changed, unchanged, failed: failed.length, ms: Date.now() - t0 };
+  return {
+    ...head, ok: failed.length === 0 || changed + unchanged > 0, ...summary, failed, items,
+    message: failed.length ? `${summary.total} 张：${changed} 张分录有变化、${unchanged} 张无变化、${failed.length} 张失败（见下）`
+      : `${summary.total} 张：${changed} 张分录有变化、${unchanged} 张与 NCC 一致`,
+    note: apply ? `已按 NCC 现价重写本地分录（每张都记了 operation_log 的 before/after）${syncNote}` : '只比对，没有写任何数据',
+  };
+}
+
+module.exports = {
+  refreshLines, refreshVoucherLinesByParams, refreshPeriod,
+  _internal: { parseLines, diffLines, lineText, summarizeNccSync },
+};

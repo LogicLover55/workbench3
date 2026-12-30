@@ -1,0 +1,20 @@
+{
+  "version": "project-resolve-v1",
+  "note": "项目归属判定口径（OA 单据）：从标题/表单字段抽项目名并匹配账簿。syncDaily（写入归一化）与 oaNorm（读模型）共用本配置与 backend/domain/rules/projectResolve.js，两处不再各自硬编码正则与字段清单。",
+  "decision": "2026-12-23 用户裁决：经办人甲不止松岭项目，不能按「松岭关键词+经办人甲」归属；表单「部门名称」字段显示项目名称，纳入项目归属字段（排在「项目名称」之后）。",
+  "fields": {
+    "projectName": "项目名称",
+    "org": ["部门名称", "财务组织", "付款方财务组织", "所属部门", "申请单位", "报销单位"]
+  },
+  "title": {
+    "maxSegmentLength": 30,
+    "projectPattern": "项目|工程|光伏|风电|电站|升压站|输电|线路|变电|基地|厂区|车间|吊装|EPC|安装|供热|脱硫|土建",
+    "projectFlags": "i",
+    "noiseOrgPattern": "示例建工集团有限公司|示例建工|示例电力建设有限公司|第二分公司|二分公司|分公司|机关",
+    "docNamePattern": "凭单|申请单|审批表|通知单|报销单|申请表|结算单|计划表|汇总表|台账|清册|评审表",
+    "genericOnlyPattern": "^[（(【\\[]?(项目|工程|机关)[）)】\\]]?$",
+    "excludePattern": "机关",
+    "companyPattern": "有限公司|有限责任公司|股份有限公司",
+    "stripCharsPattern": "[()（）\\s]"
+  }
+}

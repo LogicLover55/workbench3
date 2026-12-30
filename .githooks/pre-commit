@@ -1,0 +1,20 @@
+#!/bin/sh
+# 规则/口径闸门：提交前自动运行（安装：node app/tools/install_hooks.js）
+# 任何账号/会话提交都走同一套检查；不合规直接拦截提交。
+ROOT=$(git rev-parse --show-toplevel) || exit 1
+cd "$ROOT/app" || exit 1
+if [ -x ./bin/node.exe ]; then NODE=./bin/node.exe
+elif [ -x ./bin/node ]; then NODE=./bin/node
+else NODE=node
+fi
+"$NODE" --disable-warning=ExperimentalWarning tools/check_rules.js --staged
+rc=$?
+if [ $rc -ne 0 ]; then
+  echo ""
+  echo "提交被拦截：规则/口径检查未通过。"
+  echo "  1) 按上方提示把硬编码迁到 config/rules 并写回归测试；"
+  echo "  2) 确属个案的新增行可在行尾加  // hardcode-guard: allow <原因>（评审可见）；"
+  echo "  3) 修完重新 git add 再 git commit。"
+  exit 1
+fi
+exit 0

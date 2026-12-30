@@ -1,0 +1,41 @@
+# ===== 运行时数据 / 大文件（不进版本库）=====
+data/
+backup/
+runtime/python/
+runtime/print_profile/
+
+# app 运行时产物（进程写入或可重建）
+app/bin/
+app/tmp/
+app/backup/
+app/data/
+app/db/*.db
+app/db/*.db-shm
+app/db/*.db-wal
+app/db/.token
+app/vendor/
+app/backend/fetchers/v1/data/
+app/reports/p4_screens/
+app/*.log
+app/*.xlsx
+
+# skill 运行时产物 / 会话凭据
+runtime/skills/**/ncc_session.json
+runtime/skills/**/.session_*.txt
+runtime/skills/**/.auto-state.json
+runtime/skills/*/data/
+
+# ===== 通用 =====
+node_modules/
+*.db
+*.db-shm
+*.db-wal
+*.log
+.env
+.env.*
+*.pid
+.DS_Store
+Thumbs.db
+
+# 测试/工具临时文件（运行时生成，随时可删）
+tmp/

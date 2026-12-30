@@ -1,0 +1,52 @@
+{
+  "version": "voucher-template-v1",
+  "template": "receipt",
+  "processType": "receipt",
+  "label": "收工程款（公司内部资金转帐审批表）",
+  "sourceType": "receipt_oa",
+  "voucherDateFrom": "oa_create_time",
+  "_source": "2026-11-20 用户第 1 条。口径来源：松岭 07期12号 / 09期31号 / 10期25号 三张历史凭证，四行结构完全一致（借内行存款94% + 两行上级单位管理费 1.5%/4.5% + 贷应收账款\\工程款全额）。",
+  "_biz_rule": "OA「公司内部资金转帐审批表」标题带工程款/收款/回款（或 NBZJZZ 前缀）的，**发起即视为已实际收款**，不等流程结束就可以生成凭证（fetchDone 对 receipt 放行未结束流程）。",
+  "_date_rule": "制单日期＝OA 发起日期（表单创建时间 oa_document.business_date），不是生成当天 —— 用户 2026-11-20 第 1.2 条。收款发生在这个月就得记在这个月。",
+  "attachment": 2,
+  "_attachment_note": "用户 2026-11-20 第 1.1 条：收工程款附单据数固定 2。",
+  "manageFee": [
+    {
+      "key": "platform",
+      "label": "上交管理费1.5%",
+      "code": "5501070901",
+      "name": "合同履约成本\\间接费用\\上级单位管理费\\结算额",
+      "note": "上交平台管理费：OA 表单已扣除（OA 净额 = 收款总额 − 本行），金额取 OA 表单「其他」字段，与凭证明细行严格勾稽（D1）",
+      "deductedInOa": true,
+      "sourceField": "platform_fee"
+    },
+    {
+      "key": "org",
+      "label": "上交管理费4.5%",
+      "code": "5501070901",
+      "name": "合同履约成本\\间接费用\\上级单位管理费\\结算额",
+      "note": "项目上交机关管理费：OA 表单无此金额，需源数据（补抓）；缺失即阻断，不按 4.5% 推算（D5）",
+      "deductedInOa": false,
+      "sourceField": "org_fee"
+    }
+  ],
+  "debit": {
+    "code": "100501",
+    "name": "内部往来\\内行存款"
+  },
+  "credit": {
+    "code": "11220301",
+    "name": "应收账款\\已收工作量款\\工程款"
+  },
+  "counterpartyByBook": {
+    "proj_a": "示例环保有限公司"
+  },
+  "_counterparty_note": "贷方应收账款的客商＝甲方（付款方）。松岭三张历史凭证全是示例环保有限公司。其他账簿必须显式配，未配则阻断并提示，不按「最近一张凭证」猜往来单位。",
+  "_cashflow_note": "收工程款是「收到的现金」，但 config/rules/cashflow.json 目前只有支付类项目（QAW/QAX/QAY），没有「销售商品、提供劳务收到的现金」的 PK。按「不猜 PK」铁律不挂现金流，生成时给 warning 提示到 NCC 手工补。",
+  "_decision": "D1/D5 2026-11-25：删除 manageFee[].rate，收工程款不再按 ÷(1−1.5%) 还原总额、不按比例拆管理费；收款总额与各项管理费只认源数据，缺即阻断",
+  "source": {
+    "grossField": "receipt_gross",
+    "grossFromOaNetPlusDeducted": true,
+    "_note": "收款总额 = OA 净额 + 已在 OA 扣除的管理费行（源数据相加，不是比例推算）"
+  }
+}

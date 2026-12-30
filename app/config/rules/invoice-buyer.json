@@ -1,0 +1,11 @@
+{
+  "version": "buyer-scope-v1",
+  "note": "发票购买方主体校验（2026-11-11 用户第 2 条）。起因：经办人甲的进项票 ID0029 被 OA 附件 OCR 建进发票中心——那张票的购买方是「示例科技有限公司」，属另一个账套，示例建工不该收。规则：buyer_name 有值且不含 allowKeywords 任一 → 判为外部主体的票，不建票、不挂单据关系。buyer_name 为空时不拦（易税 OCR 多数不返回买方，746 张为空）。单据类型口径不在此重复，见 rules/attach-non-invoice.json 的 outOfScopeTypes。",
+  "allowKeywords": [
+    "示例建工集团有限公司"
+  ],
+  "allowTaxNos": [
+    "ID0045"
+  ],
+  "decision": "F-333 2026-11-25：购买方只认示例建工集团有限公司"
+}

@@ -1,0 +1,98 @@
+{
+ "version": "need-v1.0",
+ "note": "需票判定以流程类型为主、附件有无为次（手册 §6.2）。key 与 processClassify 输出一致。 2026-11-06：poolEligible=false 的类目（合同评审/经办人甲/其他）不进发票关联池；资金计划单按 processClassify.isFundPlan 同样排除。 2026-12-25 用户裁决：OA 流程筛选片固定排序（order，不再按数量排序）：报销→付款→开票→内部资金转账→借款→收工程款→材料采购→分包结算→合同评审→经办人甲→其他；前端可拖动自定并本地记住。",
+ "actions": {
+  "manualNeedDefault": "ask_finance",
+  "notApplicable": "not_applicable",
+  "unknownType": "classify_manual",
+  "undecided": "ask_manual",
+  "_note": "3.0 P2：needInvoice 规则的动作名全部取自这里，代码不写动作码"
+ },
+ "types": {
+  "report": {
+   "name": "报销流程",
+   "needsInvoice": true,
+   "missingAction": "ask_employee",
+   "voucherTemplate": "expense_invoice",
+   "order": 1
+  },
+  "payment": {
+   "name": "付款",
+   "needsInvoice": false,
+   "needVoucher": true,
+   "missingAction": "not_applicable",
+   "voucherTemplate": "payment_invoice",
+   "order": 2
+  },
+  "invoice": {
+   "name": "开票",
+   "needsInvoice": false,
+   "needVoucher": true,
+   "missingAction": "not_applicable",
+   "voucherTemplate": "invoice",
+   "order": 3
+  },
+  "transfer": {
+   "name": "内部资金转账",
+   "needsInvoice": false,
+   "needVoucher": true,
+   "missingAction": "not_applicable",
+   "voucherTemplate": "transfer",
+   "order": 4
+  },
+  "loan": {
+   "name": "借款",
+   "needsInvoice": false,
+   "needVoucher": true,
+   "missingAction": "not_applicable",
+   "voucherTemplate": "loan",
+   "order": 5
+  },
+  "receipt": {
+   "name": "收工程款",
+   "needsInvoice": false,
+   "needVoucher": true,
+   "missingAction": "not_applicable",
+   "voucherTemplate": "receipt",
+   "order": 6
+  },
+  "settle": {
+   "name": "材料采购",
+   "needsInvoice": true,
+   "missingAction": "ask_finance",
+   "voucherTemplate": "material_purchase",
+   "order": 7
+  },
+  "subcontract": {
+   "name": "分包结算",
+   "needsInvoice": true,
+   "missingAction": "ask_finance",
+   "voucherTemplate": "subcontract_settlement",
+   "order": 8
+  },
+  "review": {
+   "name": "合同评审流程",
+   "needsInvoice": false,
+   "missingAction": "not_applicable",
+   "voucherTemplate": null,
+   "poolEligible": false,
+   "order": 9
+  },
+  "operator_a": {
+   "name": "经办人甲",
+   "needsInvoice": false,
+   "missingAction": "not_applicable",
+   "voucherTemplate": null,
+   "poolEligible": false,
+   "order": 10
+  },
+  "other": {
+   "name": "其他",
+   "needsInvoice": false,
+   "missingAction": "ask_manual",
+   "voucherTemplate": null,
+   "poolEligible": false,
+   "order": 11
+  }
+ }
+}

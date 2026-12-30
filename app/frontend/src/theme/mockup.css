@@ -1,0 +1,94 @@
+/* 主题：定稿效果图（workbench_mockup.html，2026-11-26 09:30 用户定稿）
+ * 只定义变量；结构样式在 ../styles/base.css，只引用变量。
+ * 颜色语义全局统一：红=阻断、琥珀=等待、绿=完成、灰=不处理（范围外）。
+ * 字体（P4 二次修订 11-26 11:45）：本地字体声明见 vendor/fonts/fonts.css（woff2 相对路径，运行时不依赖外网）：
+ *   正文 Noto Sans SC（思源黑体），回退 Microsoft YaHei UI → Microsoft YaHei → 系统无衬线；
+ *   数字 / 金额 / 单号 / 代码 IBM Plex Mono（配合 tabular-nums 金额竖向对齐），回退 Consolas；中文落在等宽上下文时回退思源黑体 / YaHei UI。
+ *   2026-12-02：试过换成 Consolas（0 带斜杠）、Courier New（字形改用户不满意），均不如 IBM Plex Mono 好看，
+ *   改回原字体。IBM Plex Mono 的"0"带点是该字体默认字形自带、无法用 CSS 关闭，权衡下用户选择保留这个字体。
+ *   font-display: swap，字体加载完成前先用回退字体显示。 */
+:root {
+  /* 中性色 */
+  --wb-ink: #1F2A37;
+  --wb-ink2: #4B5563;
+  --wb-mute: #8A94A3;
+  --wb-line: #E4E7EB;
+  --wb-line2: #F1F3F5;
+  --wb-bg: #F7F8FA;
+  --wb-paper: #FFFFFF;
+  --wb-hover: #FAFBFC;
+  --wb-on-acc: #FFFFFF;
+  /* 2026-12-03：base.css 里原本写死两处半透明色（提示条按下态、导航小圆点描边），
+     收敛到主题变量，保持"颜色只出现在主题文件"的约束。 */
+  --wb-hover-strong: rgba(0,0,0,.06);
+  --wb-ring-on-acc: rgba(255,255,255,.5);
+  /* 语义色 */
+  --wb-ok: #0F7B5F;          /* 绿 = 完成 / 主色 */
+  --wb-ok-bg: #E7F3EF;
+  --wb-danger: #B42318;      /* 红 = 阻断 */
+  --wb-danger-bg: #FDECEA;
+  --wb-warn: #B54708;        /* 琥珀 = 等待 */
+  --wb-warn-bg: #FEF3E2;
+  --wb-warn-line: #F9DBAF;
+  --wb-muted: #6B7280;       /* 灰 = 不处理（范围外） */
+  --wb-muted-bg: #F1F3F5;
+  --wb-info: #4B5563;
+  --wb-info-bg: #EEF1F4;
+  --wb-acc: var(--wb-ok);
+  --wb-acc-bg: var(--wb-ok-bg);
+  /* 侧栏 */
+  --wb-side-bg: #1F2A37;
+  --wb-side-fg: #C9D1DB;
+  --wb-side-strong: #FFFFFF;
+  --wb-side-hover: #2B3746;
+  /* 2026-12-03：原 #6B7684 on #1F2A37 对比度仅 3.15:1，不达 WCAG AA(4.5:1)。
+     改用侧栏已有的 --wb-side-n 同色阶（#8A94A3，对比度 4.74:1），顺带让分组标题和
+     数字角标统一同一套"次要信息"色阶，不新增颜色变量。 */
+  --wb-side-grp: #8A94A3;
+  --wb-side-n: #8A94A3;
+  --wb-side-n-danger: #FDA29B;
+  --wb-side-sync: #FDB022;
+  --wb-side-active-bg: #FFFFFF;
+  --wb-side-active-fg: #1F2A37;
+  /* 遮罩 */
+  --wb-overlay: rgba(31, 42, 55, 0.35);
+  --wb-shadow: 0 8px 28px rgba(31, 42, 55, 0.18);
+  /* 2026-12-11：设置页科目树的文件夹图标（NCC 科目树的黄）；只是装饰色，不承载状态语义 */
+  --wb-folder: #E8B339;
+  /* 字体 */
+  --wb-sans: 'Noto Sans SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif;
+  --wb-mono: 'IBM Plex Mono', Consolas, 'Noto Sans SC', 'Microsoft YaHei UI', ui-monospace, monospace;
+  --wb-tabbar-h: 34px;
+  --wb-tab-max-w: 168px;
+  --wb-font-size: 13px;
+  --wb-font-sm: 12px;
+  --wb-font-xs: 11px;
+  --wb-title-size: 18px;
+  --wb-lead-size: 44px;
+  --wb-kpi-size: 20px;
+  /* 尺寸与布局插槽 */
+  --wb-side-w: 216px;
+  --wb-drawer-w: 540px;
+  --wb-radius: 6px;
+  --wb-radius-lg: 8px;
+  --wb-gap: 8px;
+  --wb-pad-x: 24px;
+  --wb-pad-y: 18px;
+  --wb-cell-px: 12px;
+  --wb-cell-py: 9px;
+  --wb-step-w: 22px;
+  --wb-step-h: 4px;
+  /* 2026-12-05：弹窗遮罩与投影（原先 base.css 里写死 rgba，违反"颜色只在主题文件"） */
+  --wb-mask: rgba(0,0,0,.32);
+  --wb-shadow-lg: 0 12px 40px rgba(0,0,0,.18);
+}
+/* 两档密度：紧凑 / 舒适（html[data-density]，本地保存） */
+html[data-density="compact"] {
+  --wb-font-size: 12px;
+  --wb-cell-py: 5px;
+  --wb-cell-px: 8px;
+  --wb-pad-y: 12px;
+  --wb-pad-x: 16px;
+  --wb-lead-size: 34px;
+  --wb-kpi-size: 17px;
+}

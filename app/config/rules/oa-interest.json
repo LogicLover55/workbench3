@@ -1,0 +1,51 @@
+{
+  "version": "oa-interest-v1",
+  "label": "项目计息",
+  "processType": "interest",
+  "note": "2026-12-25 项目负责人口径：抓取 OA「项目借款计息表」（XMJKJSB，含待审）→ OA 流程「项目计息」板块；读取表单主字段与明细表，按明细「项目名称」用 books.json 的 keywords（exclude 优先）匹配账簿，各账簿只显示自己的项目行（松岭显示松岭行、竹溪显示竹溪行）；加入审批视图打印（oa-print.json#docTypes 加 interest）。",
+  "docNoPattern": "^XMJKJSB",
+  "titlePattern": "项目借款计息表",
+  "excludeStatusPattern": "作废|废弃|草稿|终止",
+  "tableNamePattern": "^明细表",
+  "fields": {
+    "date": "日期",
+    "code": "编号",
+    "total": "合计："
+  },
+  "columns": {
+    "project": "项目名称",
+    "loanBalance": "借款余额",
+    "rate": "借款利率",
+    "startDate": "起息日",
+    "endDate": "截止日",
+    "interest": "计息金额（元）",
+    "remark": "备注"
+  },
+  "voucher": {
+    "note": "2026-12-28 项目负责人口径：项目计息生成凭证参考松岭 2026-09 第48号凭证（2026-09-20，摘要「3季度项目借款计息」）：借 660399 财务费用\\其他财务费用 2,850.00；贷 100501 内部往来\\内行存款 2,850.00（辅助核算 客商=示例建工集团第二分公司）。竹溪 2026-09 第7号同科目同客商（摘要「3季度借款计息」）。",
+    "summaryTemplate": "{quarter}季度项目借款计息",
+    "debit": { "code": "660399", "name": "财务费用\\其他财务费用" },
+    "credit": {
+      "code": "100501",
+      "name": "内部往来\\内行存款",
+      "aux": { "counterparty": "示例建工集团第二分公司" }
+    },
+    "existingVoucher": {
+      "summaryKeyword": "计息",
+      "_note": "判「已有凭证」：同账簿 + 凭证期间（取计息表日期所在年月）+ 借方金额相同 + 摘要含关键词（历史手工凭证如松岭 9期48号/6期39号、竹溪 9期7号），命中则列表显示已挂凭证号并阻断重复生成。"
+    },
+    "autoOaExempt": {
+      "_note": "2026-12-28 项目负责人：计息草稿写入 NCC 时自动声明「本凭证无流程」(oa_exempt=1，备注取 note)——计息凭证没有 OA 单据可关联，不自动声明会停在「待关联单据」还要去凭证页点一下；只对 sourceType 的草稿生效，写入后仍可在凭证页撤销。",
+      "enabled": true,
+      "sourceType": "interest",
+      "note": "计息"
+    }
+  },
+  "rowStatus": {
+    "_note": "2026-12-28 项目负责人口径：计息涉及发票（形式发票 T0）→ 列表「进度/状态」与凭证页同口径，列表不再单列凭证号（凭证号由用户自行关联）。未生成凭证 → pending；草稿已生成、未写入 NCC → draft；已匹配 NCC 凭证 或 草稿已写入 NCC（voucher_draft.status ∈ draftWrittenStatuses）→ 有 NCC 凭证：易税(形式发票)/回写实况取 voucherQuery 凭证链（与 NCC 凭证页同一套 chainOf：待关联单据/待上传发票/待提交易税/待回写易税/已闭环），已闭环时状态码用 posted。",
+    "pending": "waiting_voucher",
+    "draft": "waiting_ncc_entry",
+    "posted": "closed",
+    "draftWrittenStatuses": ["entered", "posted"]
+  }
+}

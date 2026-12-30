@@ -1,0 +1,262 @@
+{
+  "version": "voucher-template-v1",
+  "template": "expense_invoice",
+  "processType": "report",
+  "label": "费用报销（招待/差旅/车辆/零星）",
+  "sourceType": "expense_invoice",
+  "voucherDateFrom": "generated_today",
+  "summaryTemplate": "付{applicant}报销{reason}",
+  "_source": "口径来自 ncc-voucher-entry skill §报销记账凭证规则（2026-09-16 定稿，实跑 29 张）；科目名取松岭余额表全名",
+  "_scope": "科目为松岭口径。竹溪余额表仅 15 个科目，无费用类科目，生成时会由第 10 项检查阻断并提示",
+  "variants": [
+    {
+      "key": "carrier",
+      "label": "携程差旅（示例建工）",
+      "when": {
+        "titlePrefix": [
+          "【携程】"
+        ],
+        "docNoPrefix": [
+          "CLSQD"
+        ]
+      },
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "5501070401",
+          "subjectName": "合同履约成本\\间接费用\\差旅交通费\\结算额",
+          "amountFrom": "oa_amount",
+          "summaryTemplate": "{summary}",
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": "携程代订差旅。金额 = OA 单据「收款总金额」（= 补助总金额 + 个人差旅支付总金额），即 oa_document.amount_cents"
+        },
+        {
+          "side": "credit",
+          "subjectCode": "101201",
+          "subjectName": "其他货币资金\\外埠存款",
+          "amountFrom": "oa_amount",
+          "aux": {},
+          "requireAux": [],
+          "note": "贷方记外埠存款（用户 2026-11-01 定）。这类单是公司直接支付，不存在个人垫付，不冲职工借款"
+        }
+      ],
+      "invoiceScope": "personal_paid_only",
+      "_note": "发票附件只取「差旅个人支付」发票明细用于印证；补助部分无票，因此凭证金额取 OA 单据金额，不用发票金额"
+    },
+    {
+      "key": "entertain",
+      "label": "业务招待",
+      "when": {
+        "titlePrefix": [
+          "招待费用报销单"
+        ],
+        "docNoPrefix": [
+          "ZDFBX"
+        ]
+      },
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "660223",
+          "subjectName": "管理费用\\业务招待费",
+          "amountFrom": "cost_net",
+          "summaryTemplate": "{summary}",
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": "唯一走管理费用的报销类型"
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222115",
+          "subjectName": "应交税费\\待认证进项税额",
+          "amountFrom": "vat_deductible",
+          "skipIfZero": true,
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": "进项税取易税计算的抵扣额（invoice.deductible_cents，易税接税局接口），**不按票种自己判断、不自算**。易税算 0（普票）时本行为 0，整行丢弃，税额留在成本行"
+        },
+        {
+          "side": "credit",
+          "subjectCode": "101201",
+          "subjectName": "其他货币资金\\外埠存款",
+          "amountFrom": "invoice_total",
+          "aux": {},
+          "requireAux": [],
+          "note": "备用金支付。冲借款场景贷方应改 122111 职工借款（辅助=申请人姓名），P5-2 按关联借款单判断"
+        }
+      ]
+    },
+    {
+      "key": "vehicle",
+      "label": "车辆费用",
+      "when": {
+        "titlePrefix": [
+          "车辆费用报销单"
+        ],
+        "docNoPrefix": [
+          "CLFYBXD"
+        ]
+      },
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "5501070601",
+          "subjectName": "合同履约成本\\间接费用\\车辆费用\\结算额",
+          "amountFrom": "cost_net",
+          "summaryTemplate": "{summary}",
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": ""
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222115",
+          "subjectName": "应交税费\\待认证进项税额",
+          "amountFrom": "vat_deductible",
+          "skipIfZero": true,
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": "进项税取易税计算的抵扣额（invoice.deductible_cents，易税接税局接口），**不按票种自己判断、不自算**。易税算 0（普票）时本行为 0，整行丢弃，税额留在成本行"
+        },
+        {
+          "side": "credit",
+          "subjectCode": "101201",
+          "subjectName": "其他货币资金\\外埠存款",
+          "amountFrom": "invoice_total",
+          "aux": {},
+          "requireAux": [],
+          "note": "备用金支付。冲借款场景贷方应改 122111 职工借款（辅助=申请人姓名），P5-2 按关联借款单判断"
+        }
+      ]
+    },
+    {
+      "key": "travel",
+      "label": "差旅",
+      "when": {
+        "titlePrefix": [
+          "差旅费用报销单"
+        ],
+        "docNoPrefix": [
+          "CLFYBX(YS)"
+        ]
+      },
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "5501070401",
+          "subjectName": "合同履约成本\\间接费用\\差旅交通费\\结算额",
+          "amountFrom": "cost_net",
+          "summaryTemplate": "{summary}",
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": "差旅补助并入本费用行，不单独成行"
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222115",
+          "subjectName": "应交税费\\待认证进项税额",
+          "amountFrom": "vat_deductible",
+          "skipIfZero": true,
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": "进项税取易税计算的抵扣额（invoice.deductible_cents，易税接税局接口），**不按票种自己判断、不自算**。易税算 0（普票）时本行为 0，整行丢弃，税额留在成本行"
+        },
+        {
+          "side": "credit",
+          "subjectCode": "101201",
+          "subjectName": "其他货币资金\\外埠存款",
+          "amountFrom": "invoice_total",
+          "aux": {},
+          "requireAux": [],
+          "note": "备用金支付。冲借款场景贷方应改 122111 职工借款（辅助=申请人姓名），P5-2 按关联借款单判断"
+        }
+      ]
+    },
+    {
+      "key": "misc",
+      "label": "零星（费用明细决定科目）",
+      "when": {
+        "all": [
+          "零星"
+        ]
+      },
+      "lines": [
+        {
+          "side": "debit",
+          "subjectFrom": "costItem",
+          "subjectCode": "",
+          "subjectName": "",
+          "amountFrom": "cost_net",
+          "summaryTemplate": "{summary}",
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": "科目由数据决定，不写死：先取 OA 发票明细「费用明细」(oa_invoice_relation.cost_item)，为「其他」或空时按表单「事由」关键词兜底，映射表在 config/oa-field-map.json → costItems（七类：食堂/办公/工具用具/水电/检验试验/保险/其他）。解析不出返回 subject_unresolved:costItem 阻断，不猜科目"
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222115",
+          "subjectName": "应交税费\\待认证进项税额",
+          "amountFrom": "vat_deductible",
+          "skipIfZero": true,
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": "进项税取易税计算的抵扣额（invoice.deductible_cents，易税接税局接口），**不按票种自己判断、不自算**。易税算 0（普票）时本行为 0，整行丢弃，税额留在成本行"
+        },
+        {
+          "side": "credit",
+          "subjectCode": "101201",
+          "subjectName": "其他货币资金\\外埠存款",
+          "amountFrom": "invoice_total",
+          "aux": {},
+          "requireAux": [],
+          "note": "备用金支付。冲借款场景贷方应改 122111 职工借款（辅助=申请人姓名），P5-2 按关联借款单判断"
+        }
+      ]
+    }
+  ],
+  "default": {
+    "key": "unmatched",
+    "label": "未归类",
+    "lines": [],
+    "note": "携程差旅申请单（CLSQD）、审批入账报销单（JYSPRZBX）等不在此模板范围，落空行以阻断，避免用错科目"
+  },
+  "_order_note": "变体按数组顺序匹配，首个命中生效。vehicle 必须排在 travel 之前：CLFYBXD（车辆）与 CLFYBX（差旅）前缀重叠，且 travel 的前缀已收窄为 CLFYBX(YS)",
+  "_carrier_money_note": "携程单金额唯一口径：OA 表单「收款总金额」= 补助总金额 + 个人差旅支付总金额。公司直接支付，无个人垫付；订票明细的「个人垫付金额」不参与计算。历史偏差已由 tools/fix_oa_amount.js 校正（ID0052 493.42→480.00）"
+}

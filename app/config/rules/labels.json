@@ -1,0 +1,20 @@
+{
+  "version": "labels-v3",
+  "note": "后端写进“给人看”的消息里的中文标签（3.0 P2 从 2.1 rules/labels.js 外置）。流程类型名以 process-types.json 为准，票种以 deduction.json#typeLabels 为准，状态以 status.json#states 为准，易税状态以 yishui-status.json 为准；本文件只放这几处没有的。",
+  "roles": {
+    "expense": "入账", "payment": "付款", "loan": "借款出账", "receipt": "收款",
+    "fund": "资金调拨", "income": "收入结转", "tax": "缴税", "other": "其他"
+  },
+  "draftStatus": {
+    "draft": "草稿", "exported": "已导出", "entered": "已写入 NCC", "posted": "已记账", "cancelled": "已作废", "exception": "异常"
+  },
+  "chain": {
+    "closed": { "label": "已闭环" },
+    "oa": { "label": "待关联单据" },
+    "mislink": { "label": "关联有误" },
+    "invoice": { "label": "待上传发票" },
+    "yishui": { "label": "待提交易税" },
+    "writeback": { "label": "待回写易税" }
+  },
+  "defaults": { "empty": "--", "roleOther": "其他", "yishuiNotInPool": "未入池", "yishuiOther": "其他处理状态", "unknown": "未知" }
+}

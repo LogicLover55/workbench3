@@ -1,0 +1,26 @@
+{
+  "version": "tax-prepay-v1",
+  "label": "预缴税金（完税证明 → 凭证草稿）",
+  "_source": "口径取自 2026 年实际凭证：松岭 10期28号（增值税/附加/企业所得税 5 借 1 贷）、梅园 10期8号；贷方一律 101201 外埠存款，借方 222113/222102/222103/222104/222109。用户 2026-12-09 确认沿用历史贷方科目。",
+  "_scope": "只做「完税证明 → 本地凭证草稿」，不写 NCC、不写易税。写 NCC 仍在凭证页走网关。",
+  "credit": {
+    "code": "101201",
+    "name": "其他货币资金\\外埠存款",
+    "summary": "开发票预缴税款"
+  },
+  "summary": "开发票预缴税款",
+  "subjectMap": {
+    "增值税": { "code": "222113", "name": "应交税费\\预交增值税", "auxProject": false },
+    "预缴增值税": { "code": "222113", "name": "应交税费\\预交增值税", "auxProject": false },
+    "城市维护建设税": { "code": "222102", "name": "应交税费\\应交城市维护建设税", "auxProject": true },
+    "教育费附加": { "code": "222103", "name": "应交税费\\教育费附加", "auxProject": true },
+    "地方教育附加": { "code": "222104", "name": "应交税费\\地方教育费附加", "auxProject": true },
+    "地方教育费附加": { "code": "222104", "name": "应交税费\\地方教育费附加", "auxProject": true },
+    "企业所得税": { "code": "222109", "name": "应交税费\\应交企业所得税", "auxProject": false },
+    "印花税": { "code": "222105", "name": "应交税费\\应交印花税", "auxProject": false }
+  },
+  "_unknownTax": "税种不在 subjectMap 时一律阻断生成（不猜科目）；界面上可人工指定科目后再生成。",
+  "unknownTaxPolicy": "block",
+  "_mergeRule": "同一账簿、同一税款所属期、同一入库日期的多份完税证明可合并为一张凭证（松岭 10期28号即两份证明合并）。默认单份一张，勾选多份才合并。",
+  "mergeable": { "sameBook": true, "samePeriod": true, "samePayDate": true }
+}

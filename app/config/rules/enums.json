@@ -1,0 +1,67 @@
+{
+  "version": "enums-v1",
+  "note": "枚举注册表（2026-11-01）。凡宽表里以 TEXT 存的分类值都必须在此登记，并在 test_api 里断言“库里出现的值全部已登记”——出现未登记值即测试失败。目的是消灭“代码在用、注释没写、谁也不知道有几个值”的漂移。",
+  "manual_decision": {
+    "decision_type": {
+      "needs_invoice": "人工改判是否需要发票",
+      "not_applicable": "标记不适用，不进闭环",
+      "carryover_voucher": "结转/计提类凭证标记",
+      "ignore": "忽略该对象",
+      "note": "仅备注，不改变判定",
+      "out_of_scope": "成本归属判定为不纳入（规则写 source=rule，人工写 source=manual）",
+      "amount_verified": "人工核实金额（申请额≠实批记账额等差异，豁免闭环第 7 项三方金额一致）",
+      "v1_status_note": "v1 历史状态备注（继承导入，source=inherit_v1）"
+    },
+    "source": {
+      "manual": "人工操作",
+      "inherit_v1": "从 v1 台账/快照继承",
+      "rule": "规则自动判定（必须同时写 rule_version）"
+    },
+    "object_type": {
+      "oa": "OA 单据（object_id = oa_document.id）",
+      "invoice": "发票（object_id = invoice.id）",
+      "voucher": "NCC 凭证（object_id = pk_voucher）",
+      "relation": "关系（object_id = 关系表 id）"
+    }
+  },
+  "oa_document": {
+    "amount_source": {
+      "_format": "form | form:<字段名> | title | manual；form:<字段名> 仅在需要指定取哪个表单金额字段时使用（如携程取「收款总金额」）",
+      "_pattern": "^(form(:.+)?|title|manual)$",
+      "form": "OA 表单默认金额字段（按 lib 内优先级）",
+      "title": "从标题正则提取",
+      "manual": "人工补录"
+    },
+    "business_scope": {
+      "in_scope": "纳入闭环与页面统计",
+      "out_of_scope": "不纳入（成本归属判定为电力体系等），原因为 manual_decision.decision_type=out_of_scope"
+    },
+    "processing_status": {
+      "new": "新导入，未重算",
+      "waiting_invoice": "待补票",
+      "waiting_deduction": "缺抵扣额",
+      "waiting_voucher": "待生成凭证",
+      "waiting_writeback": "待回写易税",
+      "closed": "闭环完成",
+      "not_applicable": "不适用（无需闭环）",
+      "no_action": "无需处理（携程差旅金额为 0，公司直付、无个人垫付）"
+    }
+  },
+  "oa_document_field": {
+    "source": {
+      "oa_form": "oa_form_fetch.js（[flagid] 节点，iframe 渲染）",
+      "oa_detail": "fetch_oa_details.js（详情页 HTML 直解，含 textarea 与子表下拉）",
+      "manual": "人工修正（is_manual=1，同步永不覆盖）"
+    }
+  },
+  "voucher_draft": {
+    "status": {
+      "draft": "草稿",
+      "exported": "已导出",
+      "entered": "已录入 NCC（未回绑）",
+      "posted": "已记账",
+      "cancelled": "作废",
+      "exception": "异常"
+    }
+  }
+}

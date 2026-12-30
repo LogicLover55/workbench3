@@ -1,0 +1,32 @@
+{
+  "version": "voucher-check-v3",
+  "note": "凭证生成前置检查口径（3.0 P2 从 2.1 rules/voucher.js 外置）。借贷平衡、绑定金额一律严格相等（容差 0）。",
+  "collectedStates": ["collected", "deduction_confirmed", "linked_to_voucher", "writeback_pending", "written_back", "closed"],
+  "bindableDraftStatuses": ["draft", "exported", "entered"],
+  "titleStateMarkPattern": "^(?:【(?:撤回|驳回|退回|终止|作废|重审|重新审批|重新提交)[^】]*】\\s*[-－—–]?\\s*)+",
+  "placeholderPattern": "\\{[a-zA-Z][a-zA-Z0-9_]*\\}",
+  "costItemOther": "其他",
+  "costItemFallback": "其他",
+  "subjectFromCostItem": "costItem",
+  "leafSideRule": {
+    "note": "2026-12-30 用户要求：应付账款(2202)末级方向口径——借方只能记 ..02 付款额、贷方只能记 ..01 结算额；反向即串科目（付款记进结算额/结算记进付款额），草稿保存与写入前阻断。退款/红字冲回（摘要命中例外关键词，或金额为负的红字行）放行。",
+    "codePrefixes": ["2202"],
+    "debitSuffix": "02",
+    "debitName": "付款额",
+    "creditSuffix": "01",
+    "creditName": "结算额",
+    "exceptionSummaryKeywords": ["退款", "退回", "冲回", "红冲", "冲销", "撤销", "红字"]
+  },
+  "checks": [
+    { "no": 1, "code": "relation_missing", "label": "单据关系已确认" },
+    { "no": 2, "code": "invoice_not_collected", "label": "发票已采集易税" },
+    { "no": 3, "code": "deduction_unconfirmed", "label": "抵扣额已取到" },
+    { "no": 4, "code": "not_balanced", "label": "借贷平衡" },
+    { "no": 5, "code": "template_missing", "label": "科目模板已配置" },
+    { "no": 6, "code": "aux_missing", "label": "辅助核算已配置" },
+    { "no": 7, "code": "draft_duplicate", "label": "无重复草稿" },
+    { "no": 8, "code": "invoice_occupied", "label": "无重复抵扣占用" },
+    { "no": 9, "code": "period_missing", "label": "期间已确定" },
+    { "no": 10, "code": "subject_not_in_book", "label": "科目在本账簿存在" }
+  ]
+}

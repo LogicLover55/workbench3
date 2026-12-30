@@ -1,0 +1,49 @@
+{
+  "version": "closure-v3.0",
+  "note": "7 项全过才 closed；任一不过停在对应 waiting_*（手册 §8.8）。3.0：金额一律严格相等（容差 0），差异>0 即转人工。",
+  "checks": [
+    { "no": 1, "key": "invoice_relation", "label": "单据已有发票关系", "rule": "至少 1 条 oa_invoice_relation" },
+    { "no": 2, "key": "yishui_collected", "label": "发票已采集易税", "rule": "全部发票 collection_status = collectedCode" },
+    { "no": 3, "key": "deduction_confirmed", "label": "抵扣额已取到", "rule": "可抵扣票种（D2）全部有易税抵扣额；不可抵扣票种恒 0" },
+    { "no": 4, "key": "voucher_bound", "label": "凭证已绑定", "rule": "存在 posted 草稿或 voucher_bind 记录或已有 NCC 凭证关联" },
+    { "no": 5, "key": "voucher_posted", "label": "凭证已记账", "rule": "仅参考，不阻断（2026-11-09 裁决）" },
+    { "no": 6, "key": "yishui_written_back", "label": "易税已回写", "rule": "发票行 book_period / voucher_no 与凭证一致" },
+    { "no": 7, "key": "amount_consistent", "label": "三方金额一致", "rule": "单据金额 = 发票合计；凭证明细行 = 挂账单据合计（严格相等，D1 比对明细行不推算）" }
+  ],
+  "toleranceCents": 0,
+  "_tolerance_decision": "F-336 2026-11-25：容差一律 0。本字段仅作声明，规则代码不读取容差，全部 ===",
+  "collectedCode": "collected",
+  "postedDraftStatus": "posted",
+  "formalInvoiceTypes": ["T0"],
+  "_formal_note": "T0 形式发票（补助替身）不计入票侧；补助额取值顺序：表单补助字段>0 → T0 合计 → 字段值（0/null）",
+  "nonBlockingKeys": ["voucher_posted"],
+  "d1": {
+    "_decision": "D1 2026-11-25：推算值改为比对凭证明细行。删除 2.1 的「单据金额÷(1−1.5%) 还原」「工资代扣 ≤2 分强制 diff=0」「合开票按比例分摊（round）」三处推算。",
+    "loanProcessType": "loan",
+    "receipt": {
+      "processType": "receipt",
+      "receivableSubjects": ["11220301"],
+      "platformFee": { "subjects": ["5501070901"], "summaryKeywords": ["上交管理费1.5%"] },
+      "rule": "OA 净额 = 应收贷方明细行 − 平台费明细行"
+    },
+    "salary": {
+      "processType": "transfer",
+      "withholdingPrefixes": ["224106"],
+      "cashSubjects": ["100501"],
+      "rule": "凭证含代扣明细行时：OA 实付 = 内行存款贷方明细行（diff 原样保留，不强制写 0）"
+    },
+    "invoice": {
+      "processType": "invoice",
+      "receivableSubjects": ["1122010101"],
+      "rule": "开票凭证：OA 开票金额 = 应收借方明细行"
+    },
+    "sharedInvoice": {
+      "mode": "group",
+      "rule": "合开票：按「共用同一批发票的单据组」整体比对 Σ单据金额 = Σ发票价税合计，不按比例分摊到单张单据"
+    },
+    "nonOa": {
+      "excludeMoneyPrefixes": ["1001", "1002", "1012", "1004"],
+      "rule": "计提/结转类同科目一借一贷同额对冲分录剔除后净差必须严格为 0"
+    }
+  }
+}

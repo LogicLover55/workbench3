@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="wb3-token" content="">
+<title>打印审批视图</title>
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="stylesheet" href="./vendor/fonts/fonts.css">
+<link rel="stylesheet" href="./src/theme/mockup.css">
+<link rel="stylesheet" href="./src/styles/base.css">
+<link rel="stylesheet" href="./src/styles/print-view.css">
+</head>
+<body class="wb-printview">
+<main class="wb-printview__box">
+  <div class="wb-printview__spinner" id="pvSpinner" aria-hidden="true"></div>
+  <h1 class="wb-printview__title" id="pvTitle">正在生成打印视图</h1>
+  <p class="wb-printview__hint" id="pvHint">正在准备审批视图，请稍候，完成后会自动弹出打印对话框…</p>
+  <p class="wb-printview__err" id="pvErr" hidden></p>
+  <div class="wb-printview__acts">
+    <button type="button" class="wb-btn" data-variant="primary" id="pvRetry" hidden>重新生成</button>
+  </div>
+</main>
+<script type="module" src="./src/print-view.js"></script>
+</body>
+</html>

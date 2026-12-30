@@ -1,0 +1,103 @@
+{
+  "version": "voucher-render-v3",
+  "note": "凭证草稿渲染口径（3.0 P2 从 2.1 rules/voucherRender.js 外置）。铁律：金额整数分、借贷严格相等；抵扣额只取易税（D2 口径）；缺源数据一律阻断（D5：不按 9% 推税、不拆附加税、不按比例拆社保、不推父科目、不按比例还原收工程款平台费）。",
+  "subjects": {
+    "vat": { "code": "222115", "name": "应交税费\\待认证进项税额" },
+    "reserve": { "code": "101201", "name": "其他货币资金\\外埠存款" },
+    "borrow": { "code": "122111", "name": "其他应收款\\职工借款" },
+    "fund": { "code": "100501", "name": "内部往来\\内行存款" }
+  },
+  "defaultCashflow": "QAW",
+  "internalCounterparty": "示例建工集团第二分公司",
+  "auxCounterpartySubjects": ["100501", "100502"],
+  "auxCounterpartyNote": "2026-12-23 收口：客商辅助自动补全范围（内行存款等科目客商为空时按 internalCounterparty 补，避免 NCC 报 10022）；此前 ncc.js 与 voucherDraftService.js 各自硬编码名称与科目码。",
+  "expenseWords": { "entertain": "招待费", "travel": "差旅费", "carrier": "差旅费", "vehicle": "车辆费用" },
+  "miscWords": {
+    "窗帘": "窗帘", "泥浆箱": "泥浆箱运费", "钢架板": "钢架板运费", "床上用品": "床上用品",
+    "四件套": "床上用品", "食堂": "食堂费用", "RTK": "RTK账号费", "体检": "体检费",
+    "全站仪": "全站仪电池", "煤气": "煤气", "墨盒": "墨盒及电源", "电饼铛": "电饼铛",
+    "邮寄": "邮寄费", "快递": "邮寄费", "水费": "水费", "水电": "水电费",
+    "检测": "检测费", "检验": "检测费", "试验": "检测费", "保险": "保险费"
+  },
+  "expenseWordStrip": ["费用", "购买", "报销", "冲账"],
+  "expenseWordMaxLen": 12,
+  "expenseWordDefault": "零星费用",
+  "expenseDocAggregate": {
+    "_decision": "2026-12-28 用户裁决：车辆费用报销单过路费等发票多、单票可抵扣额小，逐票出行导致凭证行数过多。列在 variants 里的变体按单据汇总出行：一张单据一行成本（= 各票价税合计 − 各票抵扣额，补助差额仍并入该成本行）+ 一行进项税（= 各票抵扣额合计，为 0 不出行），不再逐票分行；成本行与税额行的 invoiceIds 均挂本单全部发票（票↔科目对应与抵扣勾稽不变）；附单据数仍按 F-006 发票张数+单据数，不随行数变化。2026-12-30 用户裁决（招待费）：关于报销流程，招待费生成凭证按单据生成即可，不需要逐发票生成 —— entertain 同样列入按单据汇总出行。",
+    "variants": ["vehicle", "entertain"]
+  },
+  "settleCats": ["主要材料", "主材", "辅助材料", "辅材", "小型机具", "固定资产", "周转材料"],
+  "settleCatAlias": { "主要材料": "主材", "辅助材料": "辅材" },
+  "settleCatDefault": "材料",
+  "settleCatTrimPattern": "（.*$",
+  "settleSuffixDefault": "入库",
+  "settleShared": {
+    "_decision": "2026-12-23 用户反馈（ERP-ID0064/036 共用发票 ID0031，小型机具+辅材不同类别结算）：一票多单不能因「单张单据金额 vs 整票金额」的零容差被堵死。共票组合并生成一张凭证：发票按 id 去重；每单按各自标题类别取变体分行（成本行 = 该单含税金额 − 分摊的进项税）；整票抵扣额按各单含税金额占比用最大余数法分摊（分差有归属、合计严格等于整票抵扣额）；同科目同辅助的贷方合并一行；摘要类别不唯一时取 settleCatDefault。",
+    "enabled": true,
+    "taxAllocate": "gross_ratio_largest_remainder",
+    "multiCatSummary": "default"
+  },
+  "unconfirmedCounterparty": "未确定",
+  "fundReserveVariantKey": "reserve",
+  "summaryHeader": {
+    "_decision": "2026-12-08 用户拍板：草稿标题摘要必须与首行分录摘要完全一致，禁止「付X报销Y等13笔」这类带笔数的文案。原因：NCC 凭证维护按表头摘要显示，带笔数与实际业务对不上；笔数已由「附单据数」体现。例外 invoice/tax：表头是整张凭证的合计口径（首行只是其中一张票）。取值：first_line=取首行分录摘要 / total=取渲染器给出的合计摘要。",
+    "default": "first_line",
+    "invoice": "total",
+    "tax": "total"
+  },
+  "summary": {
+    "expense": "付{applicant}报销{word}",
+    "expenseOffsetSuffix": "冲借款",
+    "expenseMerged": "付{applicant}报销{word}等{n}笔",
+    "settle": "{counterparty}{cat}{suffix}",
+    "settleBorrowSuffix": "冲{applicant}借款",
+    "fundReserve": "付{payee}备用金",
+    "fundReserveDefaultPayee": "项目",
+    "fund": "付{payee}{usage}",
+    "fundUsageOmitPattern": "付款|费用$",
+    "agreement": "{prefix}{amount}",
+    "receipt": "收工程款{amount}元",
+    "receiptFee": "{summary}{label}",
+    "receiptMerged": "收工程款{amount}元等{n}笔",
+    "transferMerged": "{first}等{n}笔",
+    "invoiceTicket": "开{goods}发票{amount}元-{short}",
+    "invoiceCarry": "结转开票收入{amount}元-{short}",
+    "invoiceHead": "开{goods}发票{amount}元-{short}",
+    "taxVat": "开发票{amount}元应承担增值税-{short}",
+    "taxSurtax": "开发票{amount}元应承担附加税-{short}",
+    "taxCredit": "开发票{amount}元应承担税金-{short}",
+    "_mergedDeprecated": "2026-12-08：expenseMerged / receiptMerged / transferMerged / merged 四个「等{n}笔」模板已停用（口径见 summaryHeader）。保留键只为兼容旧草稿重算与配置校验，生成逻辑不再引用；合并笔数由「附单据数」体现。",
+    "merged": "{applicant}等{n}笔"
+  },
+  "amountText": { "wanCents": 1000000, "wanSuffix": "万元", "yuanSuffix": "元" },
+  "attachment": {
+    "_decision": "F-006 2026-11-25：报销/材料=发票数+单据数，开票=票数+1，应承担税金=1，收工程款=2，内部资金转账=1，预缴=3；付款/借款无票，按单据数",
+    "expense": "invoices+docs",
+    "settle": "invoices+docs",
+    "fund": "invoices+docs",
+    "loan": "invoices+docs",
+    "invoice": "tickets+1",
+    "tax": 1,
+    "receipt": 2,
+    "transfer_oa": 1,
+    "prepay": 3
+  },
+  "payment": {
+    "leafNameSuffix": { "02": "(付款额)", "01": "(结算额)" },
+    "leafSuffixMinCodeLen": 8,
+    "leafCodeTailLen": 2,
+    "leafNamedPattern": "(付款额|结算额)$"
+  },
+  "transferSplitRequired": {
+    "_decision": "F-242 / D5 2026-11-25：社保三分项、工资代扣等需要拆行的转账单，缺源明细即阻断，不按历史比例分摊、不出单行草稿",
+    "keywords": ["社保", "工资", "个税", "公积金"]
+  },
+  "transferTitleClean": [
+    "^【[^】]*】\\s*-?\\s*",
+    "^转账通知单\\s*[（(]\\s*",
+    "[-—]\\s*20\\d{2}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}\\s*\\)?\\s*$",
+    "[）)]\\s*$"
+  ],
+  "partyShort": { "suffixPattern": "(有限公司|有限责任公司|股份有限公司|公司)$", "maxLen": 8 },
+  "datePattern": "^(\\d{4})-(\\d{2})"
+}

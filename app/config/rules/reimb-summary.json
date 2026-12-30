@@ -1,0 +1,153 @@
+{
+  "version": "reimb-summary-v2",
+  "source": {
+    "automation": "本机助手 定时任务「月度费用报销汇总单提醒」",
+    "rrule": "FREQ=MONTHLY;BYMONTHDAY=12,26;BYHOUR=9;BYMINUTE=0",
+    "timestamp": "2026-11-13 读取",
+    "skill": "oa-summary-expense（OA 费用报销汇总单自动发起）",
+    "note": "本文件是定时任务里的操作规则在工作台的镜像。定时任务改了规则，这里同步改一次；工作台不反向写定时任务。"
+  },
+  "windows": [
+    {
+      "key": "early",
+      "label": "上半月",
+      "from": 12,
+      "to": 14
+    },
+    {
+      "key": "late",
+      "label": "下半月",
+      "from": 26,
+      "to": 28
+    }
+  ],
+  "start": {
+    "note": "「发起」按钮＝由人决定何时触发（v2.1.52 用户第 40 条）。工作台不按日期自动发起，只在面板里给出预检与按钮；真执行＝调 oa-summary-expense 技能里已验证的 CDP 脚本，做到暂存即止，提交仍由用户审核。",
+    "defaultDept": "松岭",
+    "scriptDir": "~/.workbuddy/skills/oa-summary-expense/scripts",
+    "tool": "tools/oa_summary_start.js",
+    "projects": [
+      {
+        "key": "proj_a",
+        "name": "示例发电改造项目",
+        "dept": "松岭",
+        "verified": true,
+        "note": "专用脚本（部门固定）；差旅走 cl_v6，带 mustModify 处理人"
+      },
+      {
+        "key": "proj_c",
+        "name": "梅园新岭农林光互补光伏项目",
+        "dept": "梅园新岭",
+        "verified": true,
+        "note": "任意项目版；差旅选「无大区项目经理」分支"
+      },
+      {
+        "key": "proj_d",
+        "name": "示例43MW光伏项目",
+        "dept": "泽林",
+        "verified": false,
+        "note": "未实跑过，脚本走任意项目版，差旅处理人分支需人工复核"
+      },
+      {
+        "key": "proj_b",
+        "name": "示例客户A竹溪100MW风电项目",
+        "dept": "竹溪",
+        "verified": false,
+        "enabled": false,
+        "disabledReason": "属「示例建工集团第二分公司」主体，非本人处理范围（2026-12-14 用户确认；2026-10-14 已停用竹溪专用版，2026-12-14 误发起一次单已记档）。保留条目仅用于把该项目从「规则外待汇总」里排除，不参与一键四类。",
+        "note": "已停用：示例电力主体，不由本人发起汇总"
+      }
+    ]
+  },
+  "todoSource": {
+    "note": "待办报销流程（v2.1.57，用户 2026-11-13 第 45 条）：从 OA「我的待办」取，只留标题含 keyword 的流程。两级剔除：exclude＝项目级（中润民和、策振是历史项目，不参与本工作台）；skipTitle＝单据类型级（标题命中的不列，见 v2.1.58 用户第 46 条：汇总单本身已经进了汇总流程，再列出来只会跟子单混在一起；携程差旅按业务口径不参与汇总）。四账簿之外的项目照样列出——用户原话「不是上边4个项目也要显示」，就是拿它找汇总遗漏。只读，不碰 OA 任何写接口。",
+    "url": "/km/review/km_review_main/kmReviewMainPortlet.do?method=listPortlet&rowsize=500&myFlow=approval&scope=no",
+    "keyword": "报销",
+    "exclude": [
+      "中润",
+      "策振"
+    ],
+    "skipTitle": [
+      {
+        "keyword": "汇总",
+        "label": "汇总单本身"
+      },
+      {
+        "keyword": "携程",
+        "label": "携程（不参与汇总）"
+      }
+    ],
+    "detailLimit": 40,
+    "maxAgeMinutes": 30
+  },
+  "categories": [
+    {
+      "key": "lingxing",
+      "name": "零星",
+      "oaType": "lx",
+      "docTitle": "费用报销汇总单（零星）",
+      "note": "零星费用报销单汇总；发票抬头不符的先剔除"
+    },
+    {
+      "key": "chailv",
+      "name": "差旅",
+      "oaType": "cl",
+      "docTitle": "费用报销汇总单（差旅）",
+      "note": "差旅类必须处理处理人节点：处理人要走 OA 流程附加参数传入，直接改表单字段 OA 会报 500 错误"
+    },
+    {
+      "key": "zhaodai",
+      "name": "招待",
+      "oaType": "zd",
+      "docTitle": "费用报销汇总单（招待）",
+      "note": "业务招待费需与凭证科目 660223 对应"
+    },
+    {
+      "key": "cheliang",
+      "name": "车辆",
+      "oaType": "hc",
+      "docTitle": "费用报销汇总单（车辆）",
+      "note": "车辆费用对应科目 5501070601 合同履约成本\\间接费用\\车辆费用；不含携程、安措费",
+      "subjectCode": "5501070601",
+      "_decision": "F-335 2026-11-25：车辆费用记 5501070601，易税费用类型映射到合同履约成本口径节点（原 660231 作废）"
+    }
+  ],
+  "rules": [
+    {
+      "no": 1,
+      "title": "认窗口",
+      "text": "每月 12-14 日、26-28 日各一轮，共 4 类汇总单（零星 / 差旅 / 招待 / 车辆）。定时任务在 12、26 日 09:00 提醒，13-14 / 27-28 是缓冲。"
+    },
+    {
+      "no": 2,
+      "title": "找未汇总子单",
+      "text": "OA 新建对应类型的「费用报销汇总单」，选择报销单时只显示未汇总单，可全选；要排除的按单据编号剔除。"
+    },
+    {
+      "no": 3,
+      "title": "校验发票抬头",
+      "text": "汇总前逐张核对购方名称必须是「示例建工集团有限公司」、税号 ID0045；不符的（如 ID0044）剔除，不并入汇总。"
+    },
+    {
+      "no": 4,
+      "title": "差旅处理人节点",
+      "text": "差旅类的 mustModifyHandlerNodeIds 处理人必须走 fdAdditionsParameterJson 传，直接改表单字段会 500（历史踩过）。"
+    },
+    {
+      "no": 5,
+      "title": "暂存即止",
+      "text": "只做到暂存（签名密码 123456），提交由本人审核后点。脚本不代提交。"
+    },
+    {
+      "no": 6,
+      "title": "剔除复核",
+      "text": "填充完成后要反查明细：被排除的单据编号若出现在 rows 里，中止不保存（单条直填路径会绕过弹窗里的剔除逻辑）。"
+    }
+  ],
+  "tips": [
+    "「发起」按钮由你点：点了才去 OA 建单，工作台不会按日期自动发起；窗口只是提醒与统计口径。",
+    "四类都发起完，这一轮才算完成；某一类本期确实没有未汇总单，在板块里标「本期无单」。",
+    "汇总单暂存后进 OA 待办，审批完再走 NCC 记账 → 易税，链路与本板块分开看。",
+    "打卡记录只存在本机 data/reimb_summary_log.json，删库不动它；换机器要一起带走。"
+  ]
+}

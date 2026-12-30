@@ -1,0 +1,26 @@
+{
+  "version": "voucher-template-v1",
+  "template": "loan",
+  "processType": "loan",
+  "label": "借款（项目借款凭单）",
+  "sourceType": "loan",
+  "_source": "口径来自用户 2026-11-09 第 3 条 + 松岭 12 张历史借款凭证核对：收款人是公司 → 借应付账款（客商辅助）；收款人不是公司 → 借 122111 其他应收款\\职工借款（人员档案辅助）；示例客户G公司例外，也记职工借款（09 期 52 号实证）。贷方按单笔金额 5000 元为限：高于记 100501 内行存款（客商=示例建工集团第二分公司），不高于记 101201 外埠存款（无辅助）。",
+  "_scope": "借款不需要发票，状态从「无需处理」改为「待生成凭证」；摘要=付+收款对象（公司名 / 申请人）+借款用途。",
+  "lines": [
+    {
+      "side": "debit",
+      "amountFrom": "amount"
+    },
+    {
+      "side": "credit",
+      "amountFrom": "amount"
+    }
+  ],
+  "variants": [],
+  "default": {
+    "key": "staff",
+    "label": "职工借款（兜底）"
+  },
+  "rulesRef": "config/rules/loan.json",
+  "_d6": "D6 2026-11-25：借款口径（含项目负责人/示例客户G/示例人员A例外）唯一来源 config/rules/loan.json，本模板不再保留 loan 段"
+}

@@ -1,0 +1,187 @@
+{
+  "version": "invoice-match-v3.5",
+  "decision": "2026-11-25 差异处理裁决：发票匹配改为按 发票号+开票日期+销方税号 三项匹配（修复号码为“0”或填成 OA 单号导致的串配）。三项任一缺失 → 不匹配、转人工（D5：缺源数据不猜）。",
+  "keys": [
+    "invoiceNo",
+    "invoiceDate",
+    "sellerTaxNo"
+  ],
+  "invalidInvoiceNos": [
+    "0"
+  ],
+  "dateLength": 10,
+  "multiMatch": "manual",
+  "formal": {
+    "_decision": "2026-11-25 17:01 用户裁决（二次修订 F-374，修订 F-285）：① T0 的 proId 直接取命中易税明细行自身的 pro_id，且必须属于 books.json 四账簿 yishui.proId 白名单；不再依赖 OA/凭证推导——发票有 OA/凭证关联时作一致性校验，关联推出的 proId 与明细行 pro_id 不一致 → 转人工。② 同一 (pro_id, keep_no/inv_no, amount_tax_cents) 多份抓取并存时取 fetched_at 最新的一份，其余视为过期抓取；去重后仍多候选（不同 keep_no 或不同项目）→ 转人工；最新时间并列或缺抓取时间 → 转人工（不猜）。③ 无候选、票号非法 → 转人工。【2026-11-25 17:14 三次修订】票号不再做格式限制（见 invoiceNo：逐字相同、blacklist）；按账簿起始期间排除历史票（见 periodScope：范围外·不处理）。",
+    "_history": "2026-11-25 16:36 用户裁决 1（F-374）：T0 形式发票（天然无销方）另定口径——按 票号/keepNo + 金额（整数分严格相等）+ 易税项目 proId 三项匹配，不要求销方税号；零候选或多候选转人工。T0 票号默认=报账单号（F-072），故不做“票号=OA 单号”拦截；proId 只取发票业务上下文（关联 OA 单据/凭证的账簿），不从候选反推；无 ID 旧快照 T0 全保留不去重（F-285），新旧快照并存即多候选转人工；候选 keepNo 可为空（F-323）。",
+    "invoiceTypes": [
+      "T0"
+    ],
+    "keys": [
+      "invoiceNo",
+      "amountCents"
+    ],
+    "invoiceNoField": "invoiceNo",
+    "amountKey": "amountCents",
+    "candidateNoFields": [
+      "invoiceNo",
+      "keepNo"
+    ],
+    "amountToleranceCents": 0,
+    "requireSellerTaxNo": false,
+    "proId": {
+      "_note": "proId 取自候选（易税明细行）自身；白名单只能来自 books.json，不得在本文件内列 proId",
+      "from": "candidate",
+      "candidateField": "proId",
+      "whitelist": {
+        "source": "books.json",
+        "path": "books[].yishui.proId"
+      },
+      "linkedField": "linkedProIds",
+      "linkedConflict": "manual"
+    },
+    "invoiceNo": {
+      "_decision": "2026-11-25 17:14 用户裁决（F-374 三次修订）：放开 T0 票号格式限制——只要文本与易税 inv_no 或 keep_no 逐字相同（仅去首尾空白，不改大小写、不去中间空白、不做模糊），且金额整数分严格相等、pro_id 在 books.json 四账簿白名单内即可匹配；仅拒绝 blacklist 中的明显无效值（去首尾空白后比较）",
+      "_history": "17:01 版：invalidInvoiceNos 之外，归一化后不符合 pattern ^[0-9A-Z()\\-]*[0-9][0-9A-Z()\\-]*$ 的视为非票号文本，一律转人工（已废止）",
+      "compare": "exact_trim",
+      "blacklist": [
+        "0",
+        "",
+        "-",
+        "/",
+        "无"
+      ],
+      "invalid": "manual"
+    },
+    "dedupe": {
+      "_note": "F-285 修订：同 (proId, keepNo 缺则 invoiceNo, amountCents) 视为同一份易税记录的多次抓取，取 fetchedAt 最新；最新并列/缺抓取时间转人工",
+      "keys": [
+        "proId",
+        "keepNo",
+        "amountCents"
+      ],
+      "emptyFallback": {
+        "keepNo": "invoiceNo"
+      },
+      "pick": "latest",
+      "orderField": "fetchedAt",
+      "tie": "manual",
+      "missingOrder": "manual"
+    },
+    "periodScope": {
+      "_decision": "2026-11-25 17:14 用户裁决（F-374 三次修订 / F-030 / F-283）：按账簿起始期间排除历史票。起点取 books.json 每本账簿的 periodFrom；没有 periodFrom 的以其 fiscalYears 最小年份的 01 期为起点。票的期间取易税命中行 book_period，无 book_period 时取开票日期所在月。早于起点 → 单独状态“范围外·不处理”：不是阻断、不计入转人工、不进异常中心。",
+      "books": {
+        "source": "books.json",
+        "path": "books",
+        "keyField": "key",
+        "labelField": "label",
+        "proIdField": "yishui.proId"
+      },
+      "start": {
+        "field": "periodFrom",
+        "fallback": {
+          "field": "fiscalYears",
+          "pick": "min",
+          "month": "01"
+        },
+        "separator": "-"
+      },
+      "periodPattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+      "periodLength": 7,
+      "invoicePeriod": [
+        {
+          "side": "candidate",
+          "field": "bookPeriod"
+        },
+        {
+          "side": "invoice",
+          "field": "invoiceDate"
+        }
+      ],
+      "bookFrom": [
+        "hit",
+        "linked"
+      ],
+      "missingPeriod": "manual",
+      "status": "out_of_scope",
+      "reason": "before_book_start",
+      "label": "范围外·不处理",
+      "blocking": false,
+      "countAsManual": false,
+      "exceptionCenter": false
+    },
+    "multiLine": {
+      "_decision": "2026-12-22 用户裁决（F-374 四次修订 / 方案 B，取代方案 A 的合计口径）：T0 形式发票同票号（inv_no 逐字相同）的多条易税明细，必须与关联 OA 单据的「补助明细表」逐行配对才自动匹配：子表行数 >= 2、分类非空且不重复、每行补助金额（元→整数分）> 0；易税侧同票号全部明细行 pro_id 必须在 books.json 白名单且同一 proId、去重后唯一（同键多份抓取取 fetchedAt 最新，并列/缺时间转人工）、无其他票据号混入；行数一致且金额多重集完全相等、合计等于票面金额。任一不满足仍按 noCandidate=manual 转人工（不猜、不看合计碰巧相等）。",
+      "_history": "方案 A（同日讨论，未采用）：多行合计=票面即自动挂；被否原因：合计碰巧相等但分类错配仍会自动挂，遂改为先子表落库再逐行配对。",
+      "enabled": true,
+      "subTable": "补助明细表",
+      "categoryField": "补助分类",
+      "amountField": "补助金额",
+      "minLines": 2,
+      "requireSingleLinkedDoc": true,
+      "matchBy": "invoiceNo",
+      "legacyFallback": {
+        "_decision": "2026-12-22 用户裁决：CLFYBX 等老报销表单补助明细表已不再使用（表单里没有该子表），无法逐行核对；票号前缀在 invoicePrefixes 内、关联了单据、同票号全部易税明细行同 proId 在白名单且去重唯一、行数 >= minLines、每行 > 0、合计 = 票面金额，即按「单据 ↔ 易税明细行」直接配对（不再逐行看分类）；无关联单据或前缀不在白名单仍按严格口径转人工。",
+        "enabled": true,
+        "invoicePrefixes": [
+          "CLFYBX(YS)"
+        ],
+        "requireLinkedDoc": true
+      }
+    },
+    "noCandidate": "manual",
+    "multiMatch": "manual",
+    "noSeller": {
+      "label": "无销方（形式发票）",
+      "emptyValues": [
+        "空",
+        "无"
+      ],
+      "_note": "P4 三次修订（11-26 13:38）：形式发票（formal.invoiceTypes，即 T0）天然无销方；销方为空或为占位文字（易税回传「空」）时，列表与详情抽屉显示 label，不显示「空」"
+    }
+  },
+  "sellerTaxMissing": {
+    "_decision": "2026-11-25 16:36 用户裁决 2（F-375）：非 T0 普通票缺销方税号不降级匹配，标记“待补抓销方税号”并阻断；补抓（后续抓取阶段）后再按 发票号+开票日期+销方税号 三项匹配。发票侧缺税号即阻断；发票侧齐全而同票号同日期的易税候选缺税号，同样阻断待补抓（不按两项降级）。【2026-12-03 用户裁决 3（F-375 修订）：51/61/95 三类票面本身无销方税号（通行费电子发票、铁路电子客票、其他票据），缺税号时按 degrade.keys 降级匹配，其余票种口径不变】【2026-12-27：补 88/90（销方同为“空”），61/95 名称按票面更正】",
+    "_history": "2026-12-03：松岭异常中心 90 条中 44 条为 51×42 / 61×1 / 95×1，易税销方字段为字面“空”，三项匹配永久阻断，且其中 42 张在易税已入账。用户裁决 A：三类全豁免。实测 44 张在 yishui_invoice 各有唯一候选、金额整数分全部严格相等。2026-12-27 票面核实后补 88（电子发票（铁路电子客票），3 张销方亦为“空”）与 90（公路汽车客运票，销方亦为“空”）；同时更正 61 实为航空运输电子客票行程单、95 实为车辆通行费发票。",
+    "key": "sellerTaxNo",
+    "behavior": "block",
+    "allowDegrade": false,
+    "flag": "seller_tax_pending",
+    "candidateFlag": "candidate_seller_tax_pending",
+    "label": "待补抓销方税号",
+    "degrade": {
+      "_decision": "仅对 degrade.types 登记的票种生效：缺销方税号时改用 degrade.keys（票号+开票日期+金额）匹配，金额整数分严格相等（容差 0），不按销方税号、不与票面比较近似值；唯一命中才 matched，多候选仍转人工，零候选仍阻断待补抓（不改其他票种行为）",
+      "types": [
+        "51",
+        "61",
+        "88",
+        "90",
+        "95"
+      ],
+      "typeLabels": {
+        "51": "通行费电子发票",
+        "61": "航空运输电子客票行程单",
+        "88": "电子发票（铁路电子客票）",
+        "90": "公路汽车客运票",
+        "95": "车辆通行费发票"
+      },
+      "keys": [
+        "invoiceNo",
+        "invoiceDate",
+        "amountCents"
+      ],
+      "amountKey": "amountCents",
+      "candidateAmountField": "amountCents",
+      "amountToleranceCents": 0,
+      "multiMatch": "manual",
+      "noCandidate": "block",
+      "reason": "seller_tax_exempt_matched",
+      "noCandidateReason": "票种无销方税号且易税无同号同日期同金额的票",
+      "invalid": "manual"
+    }
+  },
+  "buyer": {
+    "_decision": "F-333 2026-11-25：购买方只认 invoice-buyer.json#allowKeywords / allowTaxNos；税号有值以税号为准，否则名称须与白名单完全一致。F-310（定稿）：名称与税号都为空不拦（易税 OCR 多数不返回买方）",
+    "missingBehavior": "pass"
+  }
+}

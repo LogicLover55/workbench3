@@ -1,0 +1,192 @@
+{
+  "version": "exception-v1.0",
+  "note": "异常类型注册表：rules/exceptions.js 只能派生这里登记的类型；新增类型须同步升版本号并在手册 §14.1 登记。",
+  "derive": {
+    "_note": "3.0 P2：派生口径（代码不写来源码/状态码）。金额比较一律严格相等",
+    "yishuiSourceType": "yishui",
+    "collectedCode": "collected",
+    "ocrFailedCode": "failed"
+  },
+  "types": {
+    "oa_amount_unsourced": {
+      "label": "OA 金额无来源（标题与表单均无）",
+      "action": "标题无金额且表单无配置口径字段：请在《OA金额字段待定_样本》中指定该类单据取哪个表单字段；指定前保持阻断",
+      "owner": "finance",
+      "note": "2026-11-26 11:45 用户裁决（修改 2026-11-25 只认表单字段）：OA 金额优先取标题金额，标题无金额再按 oa-amount.json#fieldPriority 从表单字段取；都取不到阻断，不人工兜底"
+    },
+    "deduction_type_conflict": {
+      "label": "票种与抵扣额冲突",
+      "action": "到易税核对票种（不可抵扣票种却返回了抵扣额）",
+      "owner": "finance",
+      "note": "D2 2026-11-25：04/10 等不可抵扣票种的抵扣额恒 0（3.0 P2 新增）"
+    },
+    "invoice_type_unregistered": {
+      "label": "票种未登记抵扣口径",
+      "action": "在抵扣口径配置中登记该票种可抵扣 / 不可抵扣后重算",
+      "owner": "finance",
+      "note": "D5：口径缺失即阻断，不猜（3.0 P2 新增）"
+    },
+    "ocr_failed": {
+      "label": "附件识别失败",
+      "action": "人工查看原件或重传",
+      "owner": "finance"
+    },
+    "invoice_not_in_yishui": {
+      "label": "有票但易税查不到",
+      "action": "上传并采集",
+      "owner": "finance"
+    },
+    "invoice_key_conflict": {
+      "label": "发票唯一键冲突",
+      "action": "人工核对后合并或标记",
+      "owner": "finance"
+    },
+    "invoice_used_elsewhere": {
+      "label": "发票已被其他单据占用",
+      "action": "核对关系后解除",
+      "owner": "finance"
+    },
+    "invoice_amount_mismatch": {
+      "label": "票面金额不平",
+      "action": "核对票面",
+      "owner": "finance"
+    },
+    "deduction_missing": {
+      "label": "易税无抵扣额",
+      "action": "到易税处理（勾选/重算）",
+      "owner": "finance"
+    },
+    "deduction_mismatch": {
+      "label": "抵扣额异常",
+      "action": "核对票种与认证状态",
+      "owner": "finance"
+    },
+    "amount_missing": {
+      "label": "单据金额缺失",
+      "action": "手工补录",
+      "owner": "finance"
+    },
+    "amount_mismatch": {
+      "label": "三方金额不一致",
+      "action": "核对单据金额、发票合计与凭证借方",
+      "owner": "finance"
+    },
+    "invoice_short": {
+      "label": "发票未传齐",
+      "action": "补传发票；若差额合规无需票，确认后豁免",
+      "owner": "finance",
+      "note": "2026-11-24 新增：票面合计小于单据结算金额（票额覆盖闸门），状态会停在待补票"
+    },
+    "invoice_over": {
+      "label": "票额超出结算",
+      "action": "确认多出票额结转下次结算（同一张票继续挂下期单据，系统按单据金额比例分摊）",
+      "owner": "finance",
+      "note": "2026-11-24 新增：票面合计大于单据结算金额，属正常业务（分次结算共用一张票），只提示不阻断"
+    },
+    "relation_ambiguous": {
+      "label": "金额勾稽多解",
+      "action": "人工指定关系",
+      "owner": "finance"
+    },
+    "voucher_draft_blocked": {
+      "label": "草稿前置检查未过",
+      "action": "按阻断项处理",
+      "owner": "finance"
+    },
+    "voucher_unbalanced": {
+      "label": "凭证借贷不平",
+      "action": "调整模板或手工",
+      "owner": "finance"
+    },
+    "voucher_not_found": {
+      "label": "绑定后 NCC 查无此凭证",
+      "action": "重新绑定",
+      "owner": "finance"
+    },
+    "writeback_failed": {
+      "label": "回写失败",
+      "action": "重试；仍失败查易税",
+      "owner": "finance"
+    },
+    "writeback_verify_failed": {
+      "label": "回写后复查不一致",
+      "action": "到易税核对",
+      "owner": "finance"
+    },
+    "invoice_t0_no_keepno": {
+      "label": "T0 票据无报账单号",
+      "action": "到易税补关联单据号",
+      "owner": "finance",
+      "note": "同步层产生（syncService），非 rules/exceptions.js 派生"
+    },
+    "invoice_no_is_amount": {
+      "label": "票号疑似金额",
+      "action": "到易税订正票号",
+      "owner": "finance",
+      "note": "易税 bookNo 混入金额的历史坑，normalizers/invoice.js 检出"
+    },
+    "invoice_date_conflict": {
+      "label": "同票号日期冲突",
+      "action": "核对票面日期后合并或保留",
+      "owner": "finance",
+      "note": "同步层产生"
+    },
+    "invoice_line_vanished": {
+      "label": "易税明细行消失",
+      "action": "核对是否被他人改动/删除",
+      "owner": "finance",
+      "note": "同步不删外部消失行，转为本异常"
+    },
+    "yishui_pool_no_invoice": {
+      "label": "易税池有行但无票面",
+      "action": "到易税补票面信息",
+      "owner": "finance",
+      "note": "deductionService 产生"
+    },
+    "oa_doc_not_found": {
+      "label": "票上的报账单号在 OA 查不到",
+      "action": "到 OA 查该单是否办结/撤回，办结后重新同步",
+      "owner": "finance",
+      "note": "statusService 全局扫描产生：易税明细行带 keep_no，但 OA 已办列表里没有这张单。按单据号里的年月分档，超过 graceMonths 个月才报（之前的视为在途，票先进易税、单还在审批，属正常时序）"
+    },
+    "yishui_pool_missing": {
+      "label": "易税池查无此票",
+      "action": "到易税确认票是否已入池/是否被退回",
+      "owner": "finance",
+      "note": "deductionService 产生：本地有票但按票号在易税池里查不到"
+    },
+    "oa_voucher_over_alloc": {
+      "label": "单据累计占用超过单据金额",
+      "action": "核对凭证挂单关系：作废重复凭证或解除多余单据占用",
+      "owner": "finance",
+      "note": "2026-12-15 新增（3 处防重复拦截 ③）：同一单据挂在多张现存凭证上的分摊额合计大于单据金额（开票一单两证按流程类型豁免）"
+    }
+  },
+  "oaDocNotFound": {
+    "graceMonths": 1,
+    "note": "在途宽限：单据号里的 YYYYMM 距今 ≤ 该月数视为在途不报；2026-11-06 定 1 个月（上月及本月在途，更早的报出来）"
+  },
+  "derivable": [
+    "ocr_failed",
+    "invoice_not_in_yishui",
+    "invoice_amount_mismatch",
+    "deduction_missing",
+    "deduction_mismatch",
+    "amount_missing",
+    "amount_mismatch",
+    "oa_doc_not_found",
+    "invoice_short",
+    "invoice_over",
+    "oa_amount_unsourced",
+    "deduction_type_conflict",
+    "invoice_type_unregistered",
+    "oa_voucher_over_alloc"
+  ],
+  "nonDerivable": [
+    "invoice_t0_no_keepno",
+    "invoice_no_is_amount",
+    "invoice_date_conflict",
+    "invoice_line_vanished",
+    "yishui_pool_no_invoice"
+  ]
+}

@@ -1,0 +1,296 @@
+{
+  "version": "voucher-template-v1",
+  "template": "material_purchase",
+  "processType": "settle",
+  "label": "材料采购结算",
+  "sourceType": "contract_settlement",
+  "voucherDateFrom": "generated_today",
+  "summaryTemplate": "{summary}",
+  "counterpartyFrom": "invoice_seller",
+  "_source": "借方科目口径来自松岭 06-10 期已入账的 ERP-CLHTJS 分录（81 行反查）：主材 140301 / 辅材 140302 / 小型机具 5501060401；2026-12-25 项目负责人：大宗材料验收单（ZYDZCL）按主材凭证草稿配置（两个主材变体 when.keywords 加「大宗材料」）",
+  "_credit_rule": "按 ncc-voucher-entry skill §材料合同结算分录规则（2026-09-16 定稿）：以单笔 2 万元为界。≥2万 对公支付 → 贷 22020301 材料款\\结算额（辅助=收款单位）；<2万 材料备用金支付 → 贷 122111 职工借款（辅助=材料采购经办人）。2026-11-01 用户确认改为此口径，不再按「客商是否确定」分流",
+  "_counterparty_rule": "客商不在流程字段里，取附件发票的销方名称（counterpartyFrom=invoice_seller）。同一单多张票且销方不同时不自动取值，需人工确认",
+  "_no_split_note": "费用行 cost_net = Σ价税合计 − Σ易税抵扣额；进项行 vat_deductible = Σ易税抵扣额。普票易税算 0 → 税额全额留在成本，不摆进 222115（本 5 单均为 32 版普票）",
+  "_scope": "科目为松岭口径；竹溪无原材料/应付材料款科目，会由第 10 项检查阻断",
+  "variants": [
+    {
+      "key": "main_public",
+      "label": "主材（≥2万 对公）",
+      "when": {
+        "keywords": [
+          "主材",
+          "大宗材料"
+        ],
+        "amountGteCents": 2000000
+      },
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "140301",
+          "subjectName": "原材料\\主要材料",
+          "amountFrom": "cost_net",
+          "summaryTemplate": "付{counterparty}材料款",
+          "aux": {},
+          "requireAux": [],
+          "note": "主材，历史 4 次"
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222115",
+          "subjectName": "应交税费\\待认证进项税额",
+          "amountFrom": "vat_deductible",
+          "skipIfZero": true,
+          "aux": {},
+          "requireAux": [],
+          "note": "进项税取易税计算的抵扣额（invoice.deductible_cents，易税接税局接口），**不按票种自己判断、不自算**。易税算 0（普票）时本行为 0，整行丢弃，税额留在成本行"
+        },
+        {
+          "side": "credit",
+          "subjectCode": "22020301",
+          "subjectName": "应付账款\\材料款\\结算额",
+          "amountFrom": "invoice_total",
+          "aux": {
+            "counterparty": "{counterparty}"
+          },
+          "requireAux": [
+            "counterparty"
+          ],
+          "note": "对公结算：贷方挂应付材料款，辅助=收款单位（取附件发票销方名称）"
+        }
+      ]
+    },
+    {
+      "key": "main_reserve",
+      "label": "主材（<2万 备用金）",
+      "when": {
+        "keywords": [
+          "主材",
+          "大宗材料"
+        ],
+        "amountLtCents": 2000000
+      },
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "140301",
+          "subjectName": "原材料\\主要材料",
+          "amountFrom": "cost_net",
+          "summaryTemplate": "付{counterparty}材料款（经{applicant}材料备用金支付）",
+          "aux": {},
+          "requireAux": [],
+          "note": "主材，历史 4 次"
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222115",
+          "subjectName": "应交税费\\待认证进项税额",
+          "amountFrom": "vat_deductible",
+          "skipIfZero": true,
+          "aux": {},
+          "requireAux": [],
+          "note": "进项税取易税计算的抵扣额（invoice.deductible_cents，易税接税局接口），**不按票种自己判断、不自算**。易税算 0（普票）时本行为 0，整行丢弃，税额留在成本行"
+        },
+        {
+          "side": "credit",
+          "subjectCode": "122111",
+          "subjectName": "其他应收款\\职工借款",
+          "amountFrom": "invoice_total",
+          "aux": {
+            "person": "{applicant}"
+          },
+          "requireAux": [
+            "person"
+          ],
+          "note": "材料备用金支付：冲经办人个人借款，辅助=材料采购经办人（申请人）"
+        }
+      ]
+    },
+    {
+      "key": "aux_public",
+      "label": "辅材（≥2万 对公）",
+      "when": {
+        "all": [
+          "辅材"
+        ],
+        "amountGteCents": 2000000
+      },
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "140302",
+          "subjectName": "原材料\\辅助材料",
+          "amountFrom": "cost_net",
+          "summaryTemplate": "付{counterparty}材料款",
+          "aux": {},
+          "requireAux": [],
+          "note": "辅材，历史 32 次"
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222115",
+          "subjectName": "应交税费\\待认证进项税额",
+          "amountFrom": "vat_deductible",
+          "skipIfZero": true,
+          "aux": {},
+          "requireAux": [],
+          "note": "进项税取易税计算的抵扣额（invoice.deductible_cents，易税接税局接口），**不按票种自己判断、不自算**。易税算 0（普票）时本行为 0，整行丢弃，税额留在成本行"
+        },
+        {
+          "side": "credit",
+          "subjectCode": "22020301",
+          "subjectName": "应付账款\\材料款\\结算额",
+          "amountFrom": "invoice_total",
+          "aux": {
+            "counterparty": "{counterparty}"
+          },
+          "requireAux": [
+            "counterparty"
+          ],
+          "note": "对公结算：贷方挂应付材料款，辅助=收款单位（取附件发票销方名称）"
+        }
+      ]
+    },
+    {
+      "key": "aux_reserve",
+      "label": "辅材（<2万 备用金）",
+      "when": {
+        "all": [
+          "辅材"
+        ],
+        "amountLtCents": 2000000
+      },
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "140302",
+          "subjectName": "原材料\\辅助材料",
+          "amountFrom": "cost_net",
+          "summaryTemplate": "付{counterparty}材料款（经{applicant}材料备用金支付）",
+          "aux": {},
+          "requireAux": [],
+          "note": "辅材，历史 32 次"
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222115",
+          "subjectName": "应交税费\\待认证进项税额",
+          "amountFrom": "vat_deductible",
+          "skipIfZero": true,
+          "aux": {},
+          "requireAux": [],
+          "note": "进项税取易税计算的抵扣额（invoice.deductible_cents，易税接税局接口），**不按票种自己判断、不自算**。易税算 0（普票）时本行为 0，整行丢弃，税额留在成本行"
+        },
+        {
+          "side": "credit",
+          "subjectCode": "122111",
+          "subjectName": "其他应收款\\职工借款",
+          "amountFrom": "invoice_total",
+          "aux": {
+            "person": "{applicant}"
+          },
+          "requireAux": [
+            "person"
+          ],
+          "note": "材料备用金支付：冲经办人个人借款，辅助=材料采购经办人（申请人）"
+        }
+      ]
+    },
+    {
+      "key": "tool_public",
+      "label": "小型机具（≥2万 对公）",
+      "when": {
+        "all": [
+          "小型机具"
+        ],
+        "amountGteCents": 2000000
+      },
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "5501060401",
+          "subjectName": "合同履约成本\\其他直接费\\工具用具费\\结算额",
+          "amountFrom": "cost_net",
+          "summaryTemplate": "付{counterparty}材料款",
+          "aux": {},
+          "requireAux": [],
+          "note": "无周转材料科目，按历史口径进工具用具费"
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222115",
+          "subjectName": "应交税费\\待认证进项税额",
+          "amountFrom": "vat_deductible",
+          "skipIfZero": true,
+          "aux": {},
+          "requireAux": [],
+          "note": "进项税取易税计算的抵扣额（invoice.deductible_cents，易税接税局接口），**不按票种自己判断、不自算**。易税算 0（普票）时本行为 0，整行丢弃，税额留在成本行"
+        },
+        {
+          "side": "credit",
+          "subjectCode": "22020301",
+          "subjectName": "应付账款\\材料款\\结算额",
+          "amountFrom": "invoice_total",
+          "aux": {
+            "counterparty": "{counterparty}"
+          },
+          "requireAux": [
+            "counterparty"
+          ],
+          "note": "对公结算：贷方挂应付材料款，辅助=收款单位（取附件发票销方名称）"
+        }
+      ]
+    },
+    {
+      "key": "tool_reserve",
+      "label": "小型机具（<2万 备用金）",
+      "when": {
+        "all": [
+          "小型机具"
+        ],
+        "amountLtCents": 2000000
+      },
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "5501060401",
+          "subjectName": "合同履约成本\\其他直接费\\工具用具费\\结算额",
+          "amountFrom": "cost_net",
+          "summaryTemplate": "付{counterparty}材料款（经{applicant}材料备用金支付）",
+          "aux": {},
+          "requireAux": [],
+          "note": "无周转材料科目，按历史口径进工具用具费"
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222115",
+          "subjectName": "应交税费\\待认证进项税额",
+          "amountFrom": "vat_deductible",
+          "skipIfZero": true,
+          "aux": {},
+          "requireAux": [],
+          "note": "进项税取易税计算的抵扣额（invoice.deductible_cents，易税接税局接口），**不按票种自己判断、不自算**。易税算 0（普票）时本行为 0，整行丢弃，税额留在成本行"
+        },
+        {
+          "side": "credit",
+          "subjectCode": "122111",
+          "subjectName": "其他应收款\\职工借款",
+          "amountFrom": "invoice_total",
+          "aux": {
+            "person": "{applicant}"
+          },
+          "requireAux": [
+            "person"
+          ],
+          "note": "材料备用金支付：冲经办人个人借款，辅助=材料采购经办人（申请人）"
+        }
+      ]
+    }
+  ],
+  "default": {
+    "key": "unmatched",
+    "label": "未归类",
+    "lines": [],
+    "note": "非主材/辅材/小型机具的结算类型（设备租赁、专业分包等）不在此模板范围，落空行阻断"
+  },
+  "summarySuffix": "入库"
+}

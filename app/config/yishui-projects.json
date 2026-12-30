@@ -1,0 +1,101 @@
+{
+  "version": "yishui-projects-v2",
+  "generatedAt": "2026-11-13",
+  "source": "POST /prod-api/invoice/project/list（易税实时接口，pageSize=1000，共 364 项）；proId/deptId 取自该接口实测值",
+  "note": "设置页「易税形式发票（手工）」的项目下拉**只读这份白名单**（2026-11-13 用户第二个要求：项目保留太多，只留截图点名的那几个）。加项目就在这里加一行，proId 必须是易税 invoiceProjectId；deptId 不填会被拒（采集到项目要用）。workbench 台账簿只跑松岭/梅园/泽林43MW/竹溪四本，其余项目在这里手工补形式票。",
+  "layouts": {
+    "groupOrder": ["工作台账簿（示例建工）", "其他项目（手工补票）"]
+  },
+  "common": [
+    {
+      "proId": "9001",
+      "proName": "【示例建工】示例发电改造项目",
+      "proCode": "9101",
+      "deptId": "ID0039",
+      "deptName": "【示例建工】示例发电改造项目",
+      "company": "二分公司",
+      "book": "proj_a",
+      "group": "工作台账簿（示例建工）"
+    },
+    {
+      "proId": "9002",
+      "proName": "【示例建工】梅园新岭农林光互补光伏项目",
+      "proCode": "9102",
+      "deptId": "ID0038",
+      "deptName": "【示例建工】梅园新岭农林光互补光伏项目",
+      "company": "二分公司",
+      "book": "proj_c",
+      "group": "工作台账簿（示例建工）"
+    },
+    {
+      "proId": "9003",
+      "proName": "【示例建工】示例43MW光伏项目",
+      "proCode": "9103",
+      "deptId": "ID0037",
+      "deptName": "【示例建工】示例43MW光伏项目",
+      "company": "二分公司",
+      "book": "proj_d",
+      "group": "工作台账簿（示例建工）"
+    },
+    {
+      "proId": "9004",
+      "proName": "【示例建工】示例客户A竹溪100MW风电项目",
+      "proCode": "9104",
+      "deptId": "ID0040",
+      "deptName": "【示例建工】示例客户A竹溪100MW风电项目",
+      "company": "二分公司",
+      "book": "proj_b",
+      "group": "工作台账簿（示例建工）"
+    },
+    {
+      "proId": "9005",
+      "proName": "【示例建工】示例客户B铝业项目",
+      "proCode": "9105",
+      "deptId": "ID0034",
+      "deptName": "【示例建工】示例客户B铝业项目",
+      "company": "二分公司",
+      "book": null,
+      "group": "其他项目（手工补票）"
+    },
+    {
+      "proId": "9006",
+      "proName": "【示例建工】南区示例客户F99MW风电项目",
+      "proCode": "9106",
+      "deptId": "ID0033",
+      "deptName": "【示例建工】南区示例客户F99MW风电项目",
+      "company": "二分公司",
+      "book": null,
+      "group": "其他项目（手工补票）"
+    },
+    {
+      "proId": "9007",
+      "proName": "【示例建工】示例客户E20MW风电项目吊装工程",
+      "proCode": "9107",
+      "deptId": "ID0035",
+      "deptName": "【示例建工】示例客户E20MW风电项目吊装工程",
+      "company": "二分公司",
+      "book": null,
+      "group": "其他项目（手工补票）"
+    },
+    {
+      "proId": "9008",
+      "proName": "【示例建工】示例客户C100MW风电吊装项目",
+      "proCode": "9108",
+      "deptId": "ID0036",
+      "deptName": "【示例建工】示例客户C100MW风电吊装项目",
+      "company": "二分公司",
+      "book": null,
+      "group": "其他项目（手工补票）"
+    },
+    {
+      "proId": "9009",
+      "proName": "【示例建工】示例客户D风电项目吊装工程",
+      "proCode": "9109",
+      "deptId": "ID0032",
+      "deptName": "【示例建工】示例客户D风电项目吊装工程",
+      "company": "二分公司",
+      "book": null,
+      "group": "其他项目（手工补票）"
+    }
+  ]
+}

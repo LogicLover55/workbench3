@@ -1,0 +1,305 @@
+{
+  "version": "status-v1.0",
+  "note": "状态链在 backend/rules/status.js 实现（程序型规则）。本文件只描述展示文案、下一步动作、待办分组与抵扣确认豁免口径。",
+  "flow": {
+    "_note": "3.0 P2：状态机每一步落到哪个状态/动作全部取自这里（代码不写状态码）。值为 [状态, 动作]，动作为 null 时由上下文给出",
+    "outOfScope": [
+      "not_applicable",
+      "none"
+    ],
+    "manualNoAction": [
+      "no_action",
+      "none"
+    ],
+    "ctripZero": [
+      "no_action",
+      "none"
+    ],
+    "noInvoiceNeeded": [
+      "not_applicable",
+      "none"
+    ],
+    "needUnknown": [
+      "waiting_invoice",
+      null
+    ],
+    "invoiceAbsent": [
+      "waiting_invoice",
+      null
+    ],
+    "notCollected": [
+      "waiting_collection",
+      "collect"
+    ],
+    "invoiceShort": [
+      "waiting_invoice",
+      "upload_invoice"
+    ],
+    "deferredShort": [
+      "waiting_invoice",
+      "upload_invoice"
+    ],
+    "deferredVoucher": [
+      "waiting_voucher",
+      "generate_voucher"
+    ],
+    "deduction": [
+      "waiting_deduction",
+      "confirm_deduction"
+    ],
+    "voucherAbsent": [
+      "waiting_voucher",
+      "generate_voucher"
+    ],
+    "draftNotExported": [
+      "waiting_ncc_entry",
+      "enter_ncc"
+    ],
+    "draftNotBound": [
+      "waiting_ncc_entry",
+      "enter_ncc"
+    ],
+    "writeback": [
+      "waiting_writeback",
+      "writeback"
+    ],
+    "closed": [
+      "closed",
+      "none"
+    ],
+    "closureDefault": [
+      "exception",
+      "check_amount"
+    ]
+  },
+  "closureFallback": {
+    "invoice_relation": [
+      "waiting_invoice",
+      "ask_finance"
+    ],
+    "yishui_collected": [
+      "waiting_collection",
+      "collect"
+    ],
+    "deduction_confirmed": [
+      "waiting_deduction",
+      "confirm_deduction"
+    ],
+    "voucher_bound": [
+      "waiting_voucher",
+      "generate_voucher"
+    ],
+    "yishui_written_back": [
+      "waiting_writeback",
+      "writeback"
+    ],
+    "amount_consistent": [
+      "exception",
+      "check_amount"
+    ]
+  },
+  "inScopeCode": "in_scope",
+  "draftPendingStatuses": [
+    "draft",
+    "confirmed",
+    "exception"
+  ],
+  "draftExportedStatus": "exported",
+  "actionDefaults": {
+    "missingAction": "ask_finance",
+    "classifyManual": "classify_manual",
+    "askManual": "ask_manual"
+  },
+  "processTypeKeys": {
+    "report": "report"
+  },
+  "collection": {
+    "collectedCode": "collected"
+  },
+  "removedStates": {
+    "waiting_ncc_posting": "2026-11-09 用户裁决取消「待记账」：凭证写入 NCC 即视为本工作台环节完成，不再要求回工作台复查审核/记账。NCC 的审核、记账状态仍同步保留在 ncc_voucher.posting_status，仅供查询，不入状态位、不作闭环门槛。闭环第 5 项「凭证已记账」降级为参考项（blocking:false）。"
+  },
+  "deduction": {
+    "skipZeroTax": true,
+    "note": "零税额发票（T0 形式发票、95 收据等）没有可抵扣判断，不做人工确认",
+    "exemptTypes": [
+      "32",
+      "T0",
+      "95"
+    ],
+    "exemptNote": "免确认票种：易税口径下恒为不可抵扣（deductible=0），无需人工逐张确认；税额为 0 时同样免确认",
+    "autoCalcOnDraft": true,
+    "autoCalcNote": "生成凭证预检/生成前，遇到「可抵扣票种+税额>0 但易税未返回抵扣额」的票，先让易税算一次（invoice4submit/deduction）。抵扣额仍只取易税结果，工作台不自算；算不出来照旧报缺。设为 false 即回到「只校验不代算」。",
+    "autoCalcOnSync": true,
+    "autoCalcOnSyncLimit": 40,
+    "autoCalcOnSyncNote": "2026-12-08 用户口径：算抵扣额不再等生成凭证预检。每次同步收尾（OA 批完+易税抓完）自动把「可抵扣票种+税额>0+易税未给抵扣额+未提交(01/05)+有源端行ID」的票逐张送易税算一遍，算出来立即回写本地；每轮上限 autoCalcOnSyncLimit 张，剩余下轮继续（易税写间隔≥4000ms，张数越多一轮越久）。抵扣额仍只认易税结果，易税不给就继续留在 missing 里报出来，绝不按税率自算。设为 false 即回到「等预检才算」。",
+    "_d2": "D2 2026-11-25：可抵扣/不可抵扣票种唯一来源 deduction.json；exemptTypes 仅保留作展示，规则层不再读取"
+  },
+  "states": {
+    "new": {
+      "label": "新抓取",
+      "next": "判定需票",
+      "group": "pending",
+      "todo": true,
+      "severity": "muted"
+    },
+    "waiting_invoice": {
+      "label": "待补票",
+      "next": "按缺票动作分派",
+      "group": "pending",
+      "todo": true,
+      "severity": "danger"
+    },
+    "waiting_collection": {
+      "label": "待采集易税",
+      "next": "采集到项目",
+      "group": "pending",
+      "todo": true,
+      "severity": "warn"
+    },
+    "waiting_deduction": {
+      "label": "缺抵扣额",
+      "next": "等易税算出抵扣额",
+      "group": "pending",
+      "todo": true,
+      "severity": "warn"
+    },
+    "waiting_voucher": {
+      "label": "待生成凭证",
+      "next": "生成草稿",
+      "group": "pending",
+      "todo": true,
+      "severity": "warn"
+    },
+    "waiting_ncc_entry": {
+      "label": "待录入 NCC",
+      "next": "导出并录入",
+      "group": "pending",
+      "todo": true,
+      "severity": "warn"
+    },
+    "waiting_writeback": {
+      "label": "待回写易税",
+      "next": "回写期间与凭证号",
+      "group": "pending",
+      "todo": true,
+      "severity": "warn"
+    },
+    "closed": {
+      "label": "已闭环",
+      "next": null,
+      "group": "done",
+      "todo": false,
+      "severity": "ok"
+    },
+    "exception": {
+      "label": "异常",
+      "next": "见异常中心",
+      "group": "exception",
+      "todo": true,
+      "severity": "danger"
+    },
+    "not_applicable": {
+      "label": "无需处理",
+      "next": null,
+      "group": "done",
+      "todo": false,
+      "severity": "muted"
+    },
+    "no_action": {
+      "label": "无需处理",
+      "next": null,
+      "group": "done",
+      "todo": false,
+      "severity": "muted",
+      "note": "2026-11-04 新增：携程差旅申请单金额为 0 时（公司直付、无个人垫付、无可报销金额）不进入补票/凭证链路，直接判无需处理；与 not_applicable（不涉及发票的流程类型）分开，便于统计区分"
+    }
+  },
+  "exemptStates": ["not_applicable", "no_action"],
+  "exemptNote": "2026-12-23 收口：免票/免流程（无需处理）的状态清单，必须全部属于 states 里 group=done 的已终结状态；workbench 的免流程判断与 p4 聚合的 allSkip 读这里，不再硬编码状态码。",
+  "actions": {
+    "classify_manual": {
+      "label": "人工判定流程类型",
+      "role": "finance"
+    },
+    "ask_employee": {
+      "label": "通知报销人交票",
+      "role": "employee"
+    },
+    "ask_finance": {
+      "label": "财务上传或从附件取票",
+      "role": "finance"
+    },
+    "ask_manual": {
+      "label": "人工确认是否需要发票",
+      "role": "finance"
+    },
+    "collect": {
+      "label": "采集到易税项目",
+      "role": "finance"
+    },
+    "upload_invoice": {
+      "label": "补传发票或确认差额无需票",
+      "role": "finance"
+    },
+    "confirm_deduction": {
+      "label": "等易税返回抵扣额",
+      "role": "finance"
+    },
+    "generate_voucher": {
+      "label": "生成凭证草稿",
+      "role": "finance"
+    },
+    "enter_ncc": {
+      "label": "录入 NCC 并回绑 PK",
+      "role": "finance"
+    },
+    "writeback": {
+      "label": "回写易税期间与凭证号",
+      "role": "finance"
+    },
+    "none": {
+      "label": "无需动作",
+      "role": null
+    }
+  },
+  "todoGroups": [
+    {
+      "key": "invoice",
+      "label": "票据待办",
+      "states": [
+        "waiting_invoice",
+        "waiting_collection"
+      ]
+    },
+    {
+      "key": "deduction",
+      "label": "抵扣待办",
+      "states": [
+        "waiting_deduction"
+      ]
+    },
+    {
+      "key": "voucher",
+      "label": "凭证待办",
+      "states": [
+        "waiting_voucher",
+        "waiting_ncc_entry"
+      ]
+    },
+    {
+      "key": "writeback",
+      "label": "回写待办",
+      "states": [
+        "waiting_writeback"
+      ]
+    },
+    {
+      "key": "classify",
+      "label": "分类待办",
+      "states": [
+        "new"
+      ]
+    }
+  ]
+}

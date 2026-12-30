@@ -1,0 +1,224 @@
+{
+  "version": "voucher-template-v1",
+  "template": "subcontract_settlement",
+  "processType": "subcontract",
+  "label": "分包结算（劳务分包 / 机械租赁 / 周转材租赁）",
+  "sourceType": "contract_settlement",
+  "voucherDateFrom": "generated_today",
+  "_source": "口径取自库内同类已记账凭证（分包结算 3 张：ERP-劳务分包结算进度款申请单(成本) 借 55010301/贷 22020201；ERP-机械设备租赁结算单 借 5501040101/贷 22020501；进项税统一走 222115 待认证进项税额），与材料采购同构：借成本+税、贷应付账款「结算额」。2026-12-21 补周转材料租赁（ERP-ZZCLJSD）：借 5501040201 合同履约成本\\租赁结算\\周转材租赁\\结算额 / 贷 22020501 应付账款\\租赁费\\结算额（科目表内已有该末级科目，与机械租赁同挂租赁费）。",
+  "_scope": "覆盖「劳务分包」「机械设备租赁」「周转材料租赁」三类。甲控费用分包、其他分包不在此模板内，落到 default 阻断，避免用错科目——用户确认口径后再加变体。",
+  "variants": [
+    {
+      "key": "machine",
+      "label": "机械设备租赁",
+      "when": {
+        "keywords": [
+          "机械设备租赁",
+          "机械租赁"
+        ]
+      },
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "5501040101",
+          "subjectName": "合同履约成本\\租赁结算\\机械租赁\\结算额",
+          "amountFrom": "cost_net",
+          "summaryTemplate": "{summary}",
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": "机械租赁结算，进成本「租赁结算\\机械租赁」"
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222115",
+          "subjectName": "应交税费\\待认证进项税额",
+          "amountFrom": "vat_deductible",
+          "skipIfZero": true,
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": "进项税取易税抵扣额，不按票种自算；为 0 时整行丢弃，税额留在成本行"
+        },
+        {
+          "side": "credit",
+          "subjectCode": "22020501",
+          "subjectName": "应付账款\\租赁费\\结算额",
+          "amountFrom": "invoice_total",
+          "aux": {
+            "counterparty": true
+          },
+          "requireAux": [
+            "counterparty"
+          ],
+          "note": "挂账（不是付款），所以走「结算额」子科目"
+        }
+      ]
+    },
+    {
+      "key": "turnover",
+      "label": "周转材料租赁",
+      "when": {
+        "keywords": [
+          "周转材料",
+          "周转材租赁"
+        ]
+      },
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "5501040201",
+          "subjectName": "合同履约成本\\租赁结算\\周转材租赁\\结算额",
+          "amountFrom": "cost_net",
+          "summaryTemplate": "{summary}",
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": "周转材料租赁结算（ERP-ZZCLJSD），进成本「租赁结算\\周转材租赁」"
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222115",
+          "subjectName": "应交税费\\待认证进项税额",
+          "amountFrom": "vat_deductible",
+          "skipIfZero": true,
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": "进项税取易税抵扣额，不按票种自算；为 0 时整行丢弃，税额留在成本行"
+        },
+        {
+          "side": "credit",
+          "subjectCode": "22020501",
+          "subjectName": "应付账款\\租赁费\\结算额",
+          "amountFrom": "invoice_total",
+          "aux": {
+            "counterparty": true
+          },
+          "requireAux": [
+            "counterparty"
+          ],
+          "note": "挂账（不是付款），走「租赁费\\结算额」子科目"
+        }
+      ]
+    },
+    {
+      "key": "labor",
+      "label": "劳务分包",
+      "when": {
+        "keywords": [
+          "劳务分包"
+        ]
+      },
+      "lines": [
+        {
+          "side": "debit",
+          "subjectCode": "55010301",
+          "subjectName": "合同履约成本\\劳务结算\\结算额",
+          "amountFrom": "cost_net",
+          "summaryTemplate": "{summary}",
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": "劳务分包结算"
+        },
+        {
+          "side": "debit",
+          "subjectCode": "222115",
+          "subjectName": "应交税费\\待认证进项税额",
+          "amountFrom": "vat_deductible",
+          "skipIfZero": true,
+          "aux": {
+            "cashFlow": "QAW"
+          },
+          "requireAux": [
+            "cashFlow"
+          ],
+          "note": "进项税取易税抵扣额，不按票种自算"
+        },
+        {
+          "side": "credit",
+          "subjectCode": "22020201",
+          "subjectName": "应付账款\\劳务费\\结算额",
+          "amountFrom": "invoice_total",
+          "aux": {
+            "counterparty": true
+          },
+          "requireAux": [
+            "counterparty"
+          ],
+          "note": "挂账走「结算额」；实际付款时另做付款凭证"
+        }
+      ]
+    }
+  ],
+  "default": {
+    "key": "unmatched",
+    "label": "未归类分包",
+    "lines": [],
+    "_chooseDebit": "标题里认不出分包类型时（甲控费用分包、专业分包、纯材料、其他分包…），不再直接阻断，\n而是把这 4 个「合同履约成本」末级科目列给用户自己选（2026-11-16 用户第 1 条）。\n借方一律落「结算额」；贷方按同类历史凭证的应付账款末级（专业分包→外部协作单位 22020101\n7 张、材料费→材料款 22020301、劳务→劳务费 22020201、机械租赁→租赁费 22020501）。\n科目只认 code，名称运行时从 ncc_ref 取全名（科目 PK 不跨账簿，四账簿都有这 4 个 code）。",
+    "chooseDebit": {
+      "title": "这笔分包结算的成本挂哪个科目？",
+      "hint": "标题里认不出分包类型，请指定合同履约成本下的末级科目。借「结算额」，贷方按对应应付账款「结算额」挂客商；选完生成草稿后仍可直接改科目。",
+      "options": [
+        {
+          "key": "pro",
+          "label": "专业分包",
+          "word": "专业分包",
+          "subjectCode": "55010201",
+          "creditCode": "22020101",
+          "summarySuffix": "结算"
+        },
+        {
+          "key": "material",
+          "label": "材料费",
+          "word": "材料",
+          "subjectCode": "55010101",
+          "creditCode": "22020301",
+          "summarySuffix": "入库"
+        },
+        {
+          "key": "labor",
+          "label": "劳务结算",
+          "word": "劳务分包",
+          "subjectCode": "55010301",
+          "creditCode": "22020201",
+          "summarySuffix": "结算"
+        },
+        {
+          "key": "machine",
+          "label": "租赁结算\\机械租赁",
+          "word": "机械租赁",
+          "subjectCode": "5501040101",
+          "creditCode": "22020501",
+          "summarySuffix": "结算"
+        },
+        {
+          "key": "turnover",
+          "label": "租赁结算\\周转材租赁",
+          "word": "周转材料",
+          "subjectCode": "5501040201",
+          "creditCode": "22020501",
+          "summarySuffix": "结算"
+        }
+      ]
+    },
+    "note": "只列选项，不替用户选。取消选择即不生成（避免用错成本科目）。"
+  },
+  "summarySuffix": "结算"
+}

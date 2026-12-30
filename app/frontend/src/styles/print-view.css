@@ -1,0 +1,33 @@
+/* 审批视图打印弹窗（2026-12-25 新建）：颜色只用主题变量（tests/frontend/static.test.js 守着不写死颜色） */
+.wb-printview {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--wb-bg);
+  color: var(--wb-ink);
+}
+.wb-printview__box {
+  max-width: 520px;
+  padding: 28px 32px;
+  background: var(--wb-paper);
+  border: 1px solid var(--wb-line);
+  border-radius: var(--wb-radius-lg);
+  text-align: center;
+}
+.wb-printview__title { margin: 0 0 10px; font-size: var(--wb-title-size); }
+.wb-printview__hint { margin: 0; color: var(--wb-ink2); font-size: var(--wb-font-sm); line-height: 1.7; }
+.wb-printview__err { margin: 12px 0 0; color: var(--wb-danger); font-size: var(--wb-font-sm); line-height: 1.6; word-break: break-all; }
+.wb-printview__acts { margin-top: 16px; }
+.wb-printview__err[hidden], .wb-printview__acts [hidden], .wb-printview__spinner[hidden] { display: none; }
+.wb-printview__spinner {
+  width: 28px;
+  height: 28px;
+  margin: 0 auto 14px;
+  border: 3px solid var(--wb-line);
+  border-top-color: var(--wb-acc);
+  border-radius: 50%;
+  animation: wb-pv-spin 0.9s linear infinite;
+}
+@keyframes wb-pv-spin { to { transform: rotate(360deg); } }

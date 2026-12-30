@@ -1,0 +1,38 @@
+{
+  "version": "compare-align-v1",
+  "decision": "2026-11-26 09:57 用户要求（P4 修订）：单据详情三方对比（OA 表单 / NCC 凭证分录 / 易税明细）按业务键逐行对齐——优先发票号/票号，无票号按费用项目/科目映射，再不行放入「未对齐」分组单列；不得按金额排序硬对齐；差额只在对齐行之间计算，合计行严格比对；差额一律按元显示。",
+  "groups": {
+    "ticket": "按票号对齐",
+    "mapping": "按费用项目 / 科目映射对齐",
+    "unaligned": "未对齐（不参与差额）"
+  },
+  "oaCompare": {
+    "_note": "2026-11-26 11:45 用户要求（P4 二次修订）：规则层 + 读模型 + 三方对比统一 OA 金额口径——三方对比的 OA 合计直接取规则层结果（config/rules/oa-amount.json：先标题金额，标题无金额再按 fieldPriority 取表单字段；都取不到阻断）。原 P4 修订（11-26 09:57）在此覆盖报销单字段顺序（total_amount 优先）的做法已撤销：该例 LXFYBXD(YS)2026080100 标题即含 2,900.00 元，按新口径取标题金额后三方一致。",
+    "source": "config/rules/oa-amount.json"
+  },
+  "ticket": {
+    "_note": "票号来源：OA 附件票 = oa_invoice_relation 关联的发票 invoice_no；易税 = inv_no，inv_no 为空时用 keep_no（形式发票 T0 的票号即报账单号，F-374）；NCC 凭证分录没有票号字段，只在摘要 summary 与辅助核算 aux_json 中查找 OA/易税 已出现的票号（逐字包含，不做正则猜测，避免把金额数字当票号）。",
+    "nccTextFields": ["summary", "aux_json"],
+    "minLength": 6
+  },
+  "mapping": {
+    "_note": "费用项目映射：易税 cost_type_name ↔ 凭证科目（按 cost-type.json 单向最长前缀在 v3_yishui_cost_subject 节点上选出的节点名）↔ OA 费用项目（oa_invoice_relation.cost_item，经下表换算）。映射键统一为易税费用类型名称。",
+    "oaCostItem": {
+      "业务招待费": "业务招待费",
+      "办公费": "办公费",
+      "差旅交通费": "差旅交通费",
+      "车辆费用": "车辆费用",
+      "食堂费用": "食堂费用",
+      "职工福利费": "职工福利费",
+      "修理费": "修理费",
+      "其他财务费用": "其他财务费用"
+    },
+    "ambiguousNames": ["其他"],
+    "_ambiguous_note": "「其他」在费用类型树里有多个节点（55010699 / 55010799 / 660299），按名称无法唯一确定，不参与映射，落入未对齐。",
+    "taxRoles": ["tax"],
+    "taxAttach": "voucher_single_cost",
+    "_taxAttach_note": "易税金额为含税额；凭证上进项税分录（subject-role.json 角色 tax）在同一张凭证的费用分录只映射到一个费用类型时并入该类型，否则单列到未对齐。",
+    "excludeRoles": ["fund"],
+    "_excludeRoles_note": "资金类科目（银行存款/库存现金等）是付款侧，不参与三方对比；只取借方分录。"
+  }
+}

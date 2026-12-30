@@ -1,0 +1,219 @@
+{
+ "version": "entrust-v1.0",
+ "note": "资金计划 → 委托付款申请（OA 草稿）。口径来源：2026-12-05 实测。① 计划单两张不同版本（松岭 示例单号 / 梅园 示例单号）顶层字段 id 一致，但仍按 label 匹配，避免表单改版；② 明细行字段 id 两单一致；③ 资金用途映射由 20 张历史委托付款单统计（220201→专业分包 11 张、220203→材料款 6 张、220202→劳务费、220205/220299*→其他应付）。 2026-12-07：补 ①财务组织编码（计划科目选择器的前置参数，缺它点不开选择器）②累计付款比例字段（calculation，需派发 change 才会算）。",
+ "source": {
+  "templates": [
+   "NC-项目部资金计划申请",
+   "NC-项目资金计划调整申请"
+  ],
+  "docNoPrefixes": [
+   "XMBZJJHSQ",
+   "XMZJFPJHTZ"
+  ],
+  "adjustPrefix": "XMZJFPJHTZ",
+  "excludeFromOaFlow": [
+   "XMBZJJHSQ",
+   "XMZJFPJHTZ"
+  ],
+  "detailTable": "fd_3c3f35095c08aa",
+  "labels": {
+   "docNo": [
+    "NC单号：",
+    "NC单号:",
+    "NC单号"
+   ],
+   "planMonth": [
+    "计划年月"
+   ],
+   "org": [
+    "财务组织"
+   ],
+   "company": [
+    "公司名称"
+   ],
+   "accountSet": [
+    "账套名称"
+   ],
+   "orgCode": [
+    "财务组织编码"
+   ]
+  },
+  "rowFields": {
+   "rowFdId": "fdId",
+   "subjectCode": "fd_3d48e224721912",
+   "subjectName": "fd_3c3f35dfb9e764",
+   "payeeCode": "fd_3cd8765e1bd7ba",
+   "payeeName": "fd_3cd8765e1bd7ba_text",
+   "teamCode": "fd_3cd876778d654a",
+   "teamName": "fd_3cd876778d654a_text",
+   "settle": "fd_3c3f35e28dc2ba",
+   "paid": "fd_3c3f35e3aa22b2",
+   "debt": "fd_3c3f35e4c140f6",
+   "apply": "fd_3c3f35e7416f1a",
+   "approved": "fd_3c3f35e85bbb88",
+   "note": "fd_3c3f35f2b9db78"
+  }
+ },
+ "adjust": {
+  "note": "资金计划调整申请（XMZJFPJHTZ，2026-12-21 接入）：另一套表单，明细表 fd_3c3f3f42c7d328；一行 = 某月 / 科目 / 收款方 / 班组的追加批准额度。批准数 = 计划内批准数 + 计划外批准数（= 本次批准金额小计）；申请数 = 计划内申请数 + 计划外申请数；累计结算 / 累计付款 / 欠款额是客商累计数（与计划单同名列同义），照录供展示与委托付款表单参考，不参与驾驶舱结算额汇总（会重复）。",
+  "detailTable": "fd_3c3f3f42c7d328",
+  "labels": {
+   "docNo": [
+    "NC单号：",
+    "NC单号:",
+    "NC单号"
+   ],
+   "planMonth": [
+    "计划月份"
+   ],
+   "org": [
+    "财务组织"
+   ],
+   "company": [
+    "公司名称"
+   ],
+   "accountSet": [
+    "账套名称"
+   ],
+   "orgCode": [
+    "财务组织编码"
+   ]
+  },
+  "rowFields": {
+   "rowFdId": "fdId",
+   "subjectCode": "fd_3d4a44fbc92d84",
+   "subjectName": "fd_3c3f4c63f3f872",
+   "payeeCode": "fd_3cf9804c51c5d6",
+   "payeeName": "fd_3cf9804c51c5d6_text",
+   "teamCode": "fd_3cf9804ff08c7c",
+   "teamName": "fd_3cf9804ff08c7c_text",
+   "settle": "fd_3c3f4c6681b27a",
+   "paid": "fd_3c3f4c677f99e4",
+   "debt": "fd_3c3f4c6895da12",
+   "applyIn": "fd_3c3f4174030384",
+   "adjustIn": "fd_3c3f41752c5fe4",
+   "approvedIn": "fd_3c3f41768cc032",
+   "applyOut": "fd_3c3f4671c34e86",
+   "adjustOut": "fd_3c3f4672c829c4",
+   "approvedOut": "fd_3c3f4673d3c140",
+   "note": "fd_3c3f4c85e5da9e"
+  }
+ },
+ "target": {
+  "form": "NC-普通委托付款申请",
+  "templateId": "OAID0003",
+  "draftTitlePrefix": "NC-普通委托付款申请表",
+  "fields": {
+   "planMonth": "fd_3ce05fa92a9b8c",
+   "planMonthHidden": "fd_jhny",
+   "applyDate": "fd_3c3ff9c6d9c8aa",
+   "accountSet": "fd_3d03bdc5d149e6",
+   "companyId": "fd_3c3ff9fd817c90.id",
+   "companyName": "fd_3c3ff9fd817c90.name",
+   "applyUnitFlag": "fd_3d36226ed446ea",
+   "orgId": "fd_3c48a612829e4a.id",
+   "orgName": "fd_3c48a612829e4a.name",
+   "subjectCode": "fd_3ce059e1763064",
+   "subjectName": "fd_3ce059e1763064_text",
+   "subjectSelected": "fd_3ce059e1763064_selectedDatas",
+   "summary": "fd_3c3ff9dfec7f0a",
+   "purpose": "fd_3c48a6d88d52b8",
+   "purposeText": "fd_3c48a6d88d52b8_text",
+   "payeeName": "fd_3ce05a78838a7a",
+   "payeeNameText": "fd_3ce05a78838a7a_text",
+   "payeeCode": "fd_3c48a700b864e2",
+   "teamName": "fd_3ce05a80e33994",
+   "settle": "fd_3c3ff9e3aeb08c",
+   "paid": "fd_3c48a6ff4b607a",
+   "balance": "fd_3c3ff9e2207708",
+   "payMode": "fd_3ce05b13ceaa24",
+   "payModeText": "fd_3ce05b13ceaa24_text",
+   "payModeSelected": "fd_3ce05b13ceaa24_selectedDatas",
+   "amountOriginal": "fd_3c3ff9ed3fca96",
+   "amountLocal": "fd_3c3ff9e5ff6768",
+   "amountUpper": "fd_3d4c01fea46404",
+   "currency": "fd_3d258572bedfc4",
+   "rate": "fd_3d258574305c26",
+   "bankAccount": "fd_3c3ff9e6bc3f4a",
+   "bankName": "fd_3c3ff9e661d1fc",
+   "ncBankAccount": "fd_3c3ff9ea6471ca",
+   "ncBankName": "fd_3c3ff9ea0b4d5c",
+   "ncAccountName": "fd_3c3ff9eafd4482",
+   "payAccount": "fd_oppaccount",
+   "ratio": "fd_3c48a6fde521f0",
+   "orgCode": "fd_3d03bdf21d866a"
+  },
+  "constants": {
+   "accountSet": "示例建工集团有限公司",
+   "companyId": "OAID0004",
+   "companyName": "示例建工集团第二分公司",
+   "applyUnitFlag": "0",
+   "currency": "人民币",
+   "rate": "1",
+   "payModeValue": "9",
+   "payModeLabel": "委托收付款"
+  }
+ },
+ "histPay": {
+  "note": "历史委托付款单（含人工发起）。字段 id 与 target.fields 同表单，故直接复用；这里只声明口径差异与用途。用于①已发起额度自动扣减 ②客商开户行/账号反查。",
+  "docNoPrefix": "PTWTFKSQ",
+  "countStatuses": [
+   "草稿",
+   "待审",
+   "审批中",
+   "结束",
+   "已完成",
+   "已归档"
+  ],
+  "excludeStatuses": [
+   "撤回",
+   "作废",
+   "否决",
+   "终止"
+  ],
+  "amountField": "amountLocal",
+  "amountFallbackField": "amountOriginal",
+  "matchBy": [
+   "plan_month",
+   "subject_code",
+   "payee_code"
+  ]
+ },
+ "purposeBySubject": [
+  {
+   "prefix": "220201",
+   "purpose": "专业分包"
+  },
+  {
+   "prefix": "220202",
+   "purpose": "劳务费"
+  },
+  {
+   "prefix": "220203",
+   "purpose": "材料款"
+  },
+  {
+   "prefix": "220205",
+   "purpose": "其他应付"
+  },
+  {
+   "prefix": "220299",
+   "purpose": "其他应付"
+  }
+ ],
+ "purposeFallback": "其他应付",
+ "subjectNameByCode": {
+  "220201": "应付账款/外部协作单位",
+  "220202": "应付账款/劳务费",
+  "220203": "应付账款/材料款",
+  "220205": "应付账款/租赁费",
+  "220299": "应付账款/其他费用",
+  "22029901": "应付账款/其他费用/结算额"
+ },
+ "summaryTpl": "付{payee}{purpose}",
+ "blocking": {
+  "requireSubject": true,
+  "requirePayee": true,
+  "requirePositiveApproved": true
+ }
+}

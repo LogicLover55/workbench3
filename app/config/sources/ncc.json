@@ -1,0 +1,17 @@
+{
+  "source": "ncc",
+  "baseUrl": "http://ncc.example.internal:8088/nccloud",
+  "books": [
+    "proj_a",
+    "proj_b",
+    "proj_c",
+    "proj_d"
+  ],
+  "voucherPageSize": 500,
+  "cardsConcurrency": 4,
+  "balanceMonths": 12,
+  "fiscalYears": [
+    2026
+  ],
+  "note": "books 与 books.json 的 inScope 保持一致（启动校验会比对）；2026-11-11 扩围至四本账簿。枫林历史期由 books.json 的 periodFrom 控制（抓取后按期间过滤）"
+}

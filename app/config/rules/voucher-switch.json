@@ -1,0 +1,39 @@
+{
+  "version": "voucher-switch-v1",
+  "note": "凭证草稿人工切换口径（2026-12-27 用户裁决）：转账通知单增减项目可用资金、材料采购结算单/冲借款样式、借款内行/外埠存款、借款甲方代付/取消代付。模板无法自动判断的一律由人工在编辑器点按钮切换，工作台不按关键词猜。",
+  "transfer": {
+    "moneySubject": "100501",
+    "toIncreaseLabel": "切换为增加项目可用资金",
+    "toDecreaseLabel": "切换为减少项目可用资金",
+    "increaseNote": "已切换为增加项目可用资金：货币资金行翻到借方、对方科目行翻到贷方；现金流已清空，保存时按货币资金净额自动挂收入类（QAS），如实际不是收款请手工改。",
+    "decreaseNote": "已切换为减少项目可用资金：货币资金行翻回贷方、对方科目行翻回借方；现金流已清空，保存时按货币资金净额自动挂支付类。"
+  },
+  "material": {
+    "settleCredit": { "code": "22020301", "name": "应付账款\\材料款\\结算额", "aux": "counterparty" },
+    "borrowCredit": { "code": "122111", "name": "其他应收款\\职工借款", "aux": "person" },
+    "settleLineSummary": "付{counterparty}材料款",
+    "borrowLineSummary": "付{counterparty}材料款（经{applicant}材料备用金支付）",
+    "borrowSuffix": "冲{applicant}借款",
+    "stripBorrowPattern": "冲[^，。；;）)]*借款$",
+    "toSettleLabel": "切换为结算单样式（贷应付账款）",
+    "toBorrowLabel": "切换为冲借款样式（贷职工借款）"
+  },
+  "loan": {
+    "creditOver": { "code": "100501", "name": "内部往来\\内行存款", "companyAux": true },
+    "creditUnder": { "code": "101201", "name": "其他货币资金\\外埠存款", "companyAux": false },
+    "toOverLabel": "贷方切换为内行存款",
+    "toUnderLabel": "贷方切换为外埠存款",
+    "ownerPay": {
+      "credit": { "code": "11220307", "name": "应收账款\\已收工作量款\\代付款" },
+      "summary": "付{counterparty}{purpose}-{suffix}",
+      "purposeStripPattern": "借款$",
+      "restoreSuffix": "借款",
+      "byBook": {
+        "proj_a": { "counterparty": "示例环保有限公司", "suffix": "示例能源代付" }
+      },
+      "toOwnerPayLabel": "切换为甲方代付（贷应收账款-代付款）",
+      "toNormalLabel": "取消甲方代付（恢复原贷方科目）",
+      "needInputNote": "该账簿未预配甲方代付客商/后缀，请填写甲方单位全称与代付后缀（如 示例能源代付）"
+    }
+  }
+}

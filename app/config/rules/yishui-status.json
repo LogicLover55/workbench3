@@ -1,0 +1,18 @@
+{
+  "version": "ys-status-v1",
+  "note": "易税 operate_status 的唯一语义来源（取自易税字典接口 /system/dict/data/type/invoice_operate_status2，2026-11-06 实测 8 项）。工作台前端与后端的人话文案都读这里，数据库里存的仍然是原始码。",
+  "codes": {
+    "01": { "label": "已保存未采集", "stage": "saved", "note": "票在易税池里，还没采集到项目" },
+    "05": { "label": "已采集待提交", "stage": "collected", "note": "已采集到项目，凭证还没做完，不能提交易税" },
+    "10": { "label": "已提交待验收", "stage": "submitted", "note": "凭证期间和号已写回易税，等项目会计验收" },
+    "15": { "label": "已验收待认证", "stage": "accepted", "note": "项目会计已验收，等税务会计勾选认证；纸质清单该打印上交了" },
+    "18": { "label": "提交认证中", "stage": "certifying", "note": "税务会计已提交认证，等税局结果" },
+    "19": { "label": "取消认证中", "stage": "uncertifying", "note": "正在撤销认证" },
+    "20": { "label": "已认证", "stage": "certified", "note": "税局认证完成，票退出待认证台账，不用再打印上交" },
+    "25": { "label": "已转出", "stage": "transferred", "note": "认证后转出，同样不需要再打印上交" }
+  },
+  "certified": ["20", "25"],
+  "certifiedNote": "只有 20 已认证 / 25 已转出 才算「不需要再打印上交」。10 已提交、15 已验收 都得打印清单交税务会计——这是 2026-11-06 纠正的错位（旧口径把 10/15 当已认证，导致 126 张票、税额 5.46 万被提前剔出台账）。",
+  "submitted": ["10", "15", "20"],
+  "submittedNote": "「已提交易税」按 10/15/20 判——bookKeep 写回期间和号成功后票就从 05 变成 10。这个口径用于凭证环节链和「提交易税」按钮，与 certified 不是一回事。"
+}

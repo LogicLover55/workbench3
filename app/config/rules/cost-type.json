@@ -1,0 +1,15 @@
+{
+  "version": "cost-type-v3",
+  "decision": "F-134 2026-11-25：易税费用类型匹配改为单向——凭证科目码以节点 code 开头才算候选，取最长匹配；最长长度上有多个候选转人工。不再允许 code.startsWith(科目码) 反向命中（父级科目 5501 不能命中更深的子节点）。",
+  "direction": "subjectStartsWithNode",
+  "pick": "longest",
+  "ambiguous": "manual",
+  "alias": {
+    "1403": "550101"
+  },
+  "aliasNote": "恢复 2.1 services/yishuiCostMap.js#ALIAS 口径：原材料 1403（主材140301/辅材140302）→ 材料费。2.1 原值为易税 costType 133，3.0 按节点 code 550101（合同履约成本/材料费）匹配，再由节点名反查 cost_type=133。",
+  "vehicle": {
+    "_decision": "F-335 2026-11-25：车辆费用记 5501070601 合同履约成本，易税费用类型映射到合同履约成本口径节点",
+    "subjectCode": "5501070601"
+  }
+}

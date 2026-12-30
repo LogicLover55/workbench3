@@ -1,0 +1,46 @@
+{
+  "note": "NCC 现金流量项目（主表项）编码 → 名称/PK。PK 从 NCC 实际凭证报文里取（不是猜）：QAW 见松岭/梅园报销凭证写入、QAY 见梅园 07期4号「支付的各项税费」。新增项目请从 NCC 卡片 details[13].pk_cashflow_main.value 抄。",
+  "version": "cashflow-v3",
+  "items": {
+    "QAS": {
+      "item": "销售商品、提供劳务收到的现金",
+      "pk": "ID0011",
+      "source": "松岭 2026 年 07期12号 / 09期31号 / 10期25号 收工程款凭证实抓卡片（贷方 11220301 行挂 QAS；同凭证借方管理费行挂 QAW）",
+      "verified": true,
+      "inflow": true
+    },
+    "QAW": {
+      "item": "购买商品、接受劳务支付的现金",
+      "pk": "ID0012",
+      "source": "松岭 11期12号借 660223 实抓卡片（QAW＝现金流量表 1121 行）",
+      "verified": true
+    },
+    "QAX": {
+      "item": "支付给职工以及为职工支付的现金",
+      "pk": "ID0013",
+      "source": "用户 2026-11-12 确认按推断口径采用（QAW=1121 购买商品、QAY=1123 支付的各项税费，中间 1122 支付给职工 → QAX）",
+      "verified": false,
+      "_decision": "F-234 2026-11-25：QAX 只是按行次推断，未实抓卡片，标回 verified=false，首次写入后提示回看卡片核对名称"
+    },
+    "QAY": {
+      "item": "支付的各项税费",
+      "pk": "ID0014",
+      "source": "梅园 07期4号销项税行实抓卡片",
+      "verified": true
+    }
+  },
+  "moneyPrefixes": ["1001", "1002", "1005", "1012"],
+  "_money_note": "货币资金科目前缀：1001 库存现金 / 1002 银行存款 / 1005 内部往来(内行存款) / 1012 其他货币资金",
+  "pickRules": [
+    { "prefixes": ["2211", "2241"], "excludePrefixes": [], "item": "QAX" },
+    { "prefixes": ["2221"], "excludePrefixes": ["222115"], "item": "QAY" }
+  ],
+  "defaultItem": "QAW",
+  "inflowDefaultItem": "QAS",
+  "inflowPickRules": [
+    { "prefixes": ["1122"], "excludePrefixes": [], "item": "QAS" }
+  ],
+  "fillOrder": "sequential",
+  "_fill_note": "分析额合计＝货币资金净额（借货币资金 − 贷货币资金），按分录顺序逐行填满（不按比例分摊，避免推算出零碎金额）；收款类（货币资金在借方）自动挂收入类项目（QAS），付款类挂支付类项目（QAW/QAX/QAY）",
+  "_fix_note": "2026-12-27：保存/写入前按货币资金净额重算并补齐/纠偏已有现金流分析（保留人工已选的合法编码，方向不对的清除后重挂）；货币资金行本身不挂"
+}

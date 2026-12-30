@@ -1,0 +1,194 @@
+{
+  "version": "closing-steps-v1",
+  "note": "月结办理顺序与取数口径（2026-12-22 用户确认）。只有 enabled 的账簿开放办理；松岭先跑通，2026-12-29 梅园开放（10 月前只提示不阻断）、竹溪与枫林43MW 开放（10 月前历史已审核只提示不阻断）。金额一律整数分。",
+  "books": {
+    "proj_a": {
+      "enabled": true,
+      "label": "松岭",
+      "history": {
+        "closedPeriods": ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09"],
+        "note": "历史月份已按原流程结转归档（2026-10 起才由月结办理驱动）；结转凭证取自 NCC 同名凭证，仅供查阅。7–9 月 5501 成对遗留差异已在 2026-10 序号1内调平（见 10 月备注），不返修历史凭证。"
+      },
+      "steps": [
+        { "key": "material_issue", "label": "材料出库", "kind": "manual", "summary": "材料出库", "sourceType": "closing_material_issue", "rule": "material" },
+        { "key": "social_carry", "label": "结转社保", "kind": "manual", "summary": "结转社保", "sourceType": "closing_social_carry", "rule": "social" },
+        { "key": "wage_carry", "label": "结转工资社保", "kind": "manual", "summary": "结转工资社保", "sourceType": "closing_wage_carry", "rule": "wage" },
+        { "key": "tax_accrual", "label": "计提税金及附加+所得税", "kind": "manual", "summary": "计提税金及附加所得税", "sourceType": "closing_tax_accrual", "rule": "tax" },
+        { "key": "transfer_1", "label": "自定义转账 序号1 结转成本", "kind": "transfer", "seq": "1" },
+        { "key": "transfer_2", "label": "自定义转账 序号2 收入结转", "kind": "transfer", "seq": "2" },
+        { "key": "transfer_3", "label": "自定义转账 序号3 成本费用税金结转", "kind": "transfer", "seq": "3" }
+      ],
+      "material": {
+        "inventoryPrefix": "1403",
+        "inventoryDetails": ["140301", "140302"],
+        "targetDebit": "55010101"
+      },
+      "social": {
+        "payable": "221104",
+        "withholdDetails": ["22410601", "22410602", "22410603"]
+      },
+      "wage": {
+        "targetDebit": "5501070101",
+        "wagePayable": "221101",
+        "socialPayable": "221104"
+      },
+      "tax": {
+        "accrualDebit": "640301",
+        "incomeTaxDebit": "680101",
+        "surchargeCodes": ["222102", "222103", "222104"],
+        "incomeTaxCode": "222109",
+        "range": ["222102", "222109"],
+        "projectAuxCodes": ["222102", "222103", "222104"]
+      },
+      "transfer": {
+        "transferSummaryPattern": "合同履约成本转主营业务成本|收入结转本年利润|成本费用税金结转本年利润",
+        "year": "2026"
+      }
+    },
+    "proj_c": {
+      "enabled": true,
+      "label": "梅园",
+      "history": {
+        "closedPeriods": ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09"],
+        "advisoryChecks": true,
+        "advisoryNote": "2026-01～09 凭证已审核不可修改：检查项只作正常提示、不阻断；遗留问题在 2026-10 调整",
+        "note": "2026-12-29 用户裁决：10 月之前（2026-01～09）凭证已审核无法修改，问题只作正常提示、不阻断，有问题在 2026-10 调整。2026-10 起由月结办理驱动；历史月份结转凭证取自 NCC 同名凭证，仅供查阅。"
+      },
+      "steps": [
+        { "key": "material_issue", "label": "材料出库", "kind": "manual", "summary": "材料出库", "sourceType": "closing_material_issue", "rule": "material" },
+        { "key": "social_carry", "label": "结转社保", "kind": "manual", "summary": "结转社保", "sourceType": "closing_social_carry", "rule": "social" },
+        { "key": "wage_carry", "label": "结转工资社保", "kind": "manual", "summary": "结转工资社保", "sourceType": "closing_wage_carry", "rule": "wage" },
+        { "key": "tax_accrual", "label": "计提税金及附加+所得税", "kind": "manual", "summary": "计提税金及附加所得税", "sourceType": "closing_tax_accrual", "rule": "tax" },
+        { "key": "transfer_1", "label": "自定义转账 序号1 结转成本", "kind": "transfer", "seq": "1" },
+        { "key": "transfer_2", "label": "自定义转账 序号2 收入结转", "kind": "transfer", "seq": "2" },
+        { "key": "transfer_3", "label": "自定义转账 序号3 成本费用税金结转", "kind": "transfer", "seq": "3" }
+      ],
+      "material": {
+        "inventoryPrefix": "1403",
+        "inventoryDetails": ["140301", "140302"],
+        "targetDebit": "55010101"
+      },
+      "social": {
+        "payable": "221104",
+        "withholdDetails": ["22410601", "22410602", "22410603"]
+      },
+      "wage": {
+        "targetDebit": "5501070101",
+        "wagePayable": "221101",
+        "socialPayable": "221104"
+      },
+      "tax": {
+        "accrualDebit": "640301",
+        "incomeTaxDebit": "680101",
+        "surchargeCodes": ["222102", "222103", "222104"],
+        "incomeTaxCode": "222109",
+        "range": ["222102", "222109"],
+        "projectAuxCodes": ["222102", "222103", "222104"]
+      },
+      "transfer": {
+        "transferSummaryPattern": "合同履约成本转主营业务成本|收入结转本年利润|成本费用税金结转本年利润",
+        "year": "2026"
+      }
+    },
+    "proj_b": {
+      "enabled": true,
+      "label": "竹溪",
+      "history": {
+        "closedPeriods": ["2026-09"],
+        "advisoryChecks": true,
+        "advisoryNote": "2026-09 及以前凭证已审核不可修改：检查项只作正常提示、不阻断；遗留问题在 2026-10 调整",
+        "note": "2026-12-29 开放月结办理：2026-09 为历史已审核月份（只提示不阻断），2026-10 起由月结办理驱动；历史月份结转凭证取自 NCC 同名凭证，仅供查阅。"
+      },
+      "steps": [
+        { "key": "material_issue", "label": "材料出库", "kind": "manual", "summary": "材料出库", "sourceType": "closing_material_issue", "rule": "material" },
+        { "key": "social_carry", "label": "结转社保", "kind": "manual", "summary": "结转社保", "sourceType": "closing_social_carry", "rule": "social" },
+        { "key": "wage_carry", "label": "结转工资社保", "kind": "manual", "summary": "结转工资社保", "sourceType": "closing_wage_carry", "rule": "wage" },
+        { "key": "tax_accrual", "label": "计提税金及附加+所得税", "kind": "manual", "summary": "计提税金及附加所得税", "sourceType": "closing_tax_accrual", "rule": "tax" },
+        { "key": "transfer_1", "label": "自定义转账 序号1 结转成本", "kind": "transfer", "seq": "1" },
+        { "key": "transfer_2", "label": "自定义转账 序号2 收入结转", "kind": "transfer", "seq": "2" },
+        { "key": "transfer_3", "label": "自定义转账 序号3 成本费用税金结转", "kind": "transfer", "seq": "3" }
+      ],
+      "material": {
+        "inventoryPrefix": "1403",
+        "inventoryDetails": ["140301", "140302"],
+        "targetDebit": "55010101"
+      },
+      "social": {
+        "payable": "221104",
+        "withholdDetails": ["22410601", "22410602", "22410603"]
+      },
+      "wage": {
+        "targetDebit": "5501070101",
+        "wagePayable": "221101",
+        "socialPayable": "221104"
+      },
+      "tax": {
+        "accrualDebit": "640301",
+        "incomeTaxDebit": "680101",
+        "surchargeCodes": ["222102", "222103", "222104"],
+        "incomeTaxCode": "222109",
+        "range": ["222102", "222109"],
+        "projectAuxCodes": ["222102", "222103", "222104"]
+      },
+      "transfer": {
+        "transferSummaryPattern": "合同履约成本转主营业务成本|收入结转本年利润|成本费用税金结转本年利润",
+        "year": "2026"
+      }
+    },
+    "proj_d": {
+      "enabled": true,
+      "label": "枫林43MW",
+      "history": {
+        "closedPeriods": ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09"],
+        "advisoryChecks": true,
+        "advisoryNote": "2026-01～09 凭证已审核不可修改：检查项只作正常提示、不阻断；遗留问题在 2026-10 调整",
+        "note": "2026-12-29 开放月结办理：2026-01～09 为历史已审核月份（只提示不阻断；本地凭证索引自 2026-07 起），2026-10 起由月结办理驱动；历史月份结转凭证取自 NCC 同名凭证，仅供查阅。"
+      },
+      "steps": [
+        { "key": "material_issue", "label": "材料出库", "kind": "manual", "summary": "材料出库", "sourceType": "closing_material_issue", "rule": "material" },
+        { "key": "social_carry", "label": "结转社保", "kind": "manual", "summary": "结转社保", "sourceType": "closing_social_carry", "rule": "social" },
+        { "key": "wage_carry", "label": "结转工资社保", "kind": "manual", "summary": "结转工资社保", "sourceType": "closing_wage_carry", "rule": "wage" },
+        { "key": "tax_accrual", "label": "计提税金及附加+所得税", "kind": "manual", "summary": "计提税金及附加所得税", "sourceType": "closing_tax_accrual", "rule": "tax" },
+        { "key": "transfer_1", "label": "自定义转账 序号1 结转成本", "kind": "transfer", "seq": "1" },
+        { "key": "transfer_2", "label": "自定义转账 序号2 收入结转", "kind": "transfer", "seq": "2" },
+        { "key": "transfer_3", "label": "自定义转账 序号3 成本费用税金结转", "kind": "transfer", "seq": "3" }
+      ],
+      "material": {
+        "inventoryPrefix": "1403",
+        "inventoryDetails": ["140301", "140302"],
+        "targetDebit": "55010101"
+      },
+      "social": {
+        "payable": "221104",
+        "withholdDetails": ["22410601", "22410602", "22410603"]
+      },
+      "wage": {
+        "targetDebit": "5501070101",
+        "wagePayable": "221101",
+        "socialPayable": "221104"
+      },
+      "tax": {
+        "accrualDebit": "640301",
+        "incomeTaxDebit": "680101",
+        "surchargeCodes": ["222102", "222103", "222104"],
+        "incomeTaxCode": "222109",
+        "range": ["222102", "222109"],
+        "projectAuxCodes": ["222102", "222103", "222104"]
+      },
+      "transfer": {
+        "transferSummaryPattern": "合同履约成本转主营业务成本|收入结转本年利润|成本费用税金结转本年利润",
+        "year": "2026"
+      }
+    }
+  },
+  "legacyAdjust": {
+    "proj_a": {
+      "2026-10": {
+        "step": "transfer_1",
+        "note": "期初遗留差异调平（已审核7-9月不返修，在10月序号1凭证内调整）：55010703办公费 127.00 / 55010704差旅交通费 -127.00 / 55010706车辆费用 -10.00；6401主营业务成本 -10.00。差额记数据库备注。",
+        "creditDeltas": { "5501070302": 12700, "5501070402": -12700, "5501070602": -1000 },
+        "debitDeltas": { "6401": -1000 }
+      }
+    }
+  }
+}
