@@ -56,7 +56,10 @@ function checkStagedDiff() {
   ].map(x => String(x || '').trim()).filter(Boolean))];
   const diff = spawnSync('git', ['diff', '--cached', '-U0', '--', 'app/backend', 'app/frontend/src'], { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (diff.status !== 0) return { ok: true, skipped: true, violations: [], note: '（无法读取 git diff，跳过变更扫描）' };
-  const text = diff.stdout || '';
+  return scanAddedLines(diff.stdout || '', terms);
+}
+
+function scanAddedLines(text, terms) {
   const violations = [];
   let file = null; let lineNo = 0;
   const skipFile = f => !f || f.startsWith('backend/domain/rules/') || f.startsWith('backend/app/configValidators/')
@@ -140,4 +143,4 @@ if (require.main === module) {
   catch (e) { console.error('规则检查执行失败：' + (e && e.stack || e)); process.exit(2); }
 }
 
-module.exports = { main, checkStagedDiff };
+module.exports = { main, checkStagedDiff, scanAddedLines };

@@ -54,7 +54,11 @@ function p2OaAmount(c) {
   const kOf = key => K.list.find(k => k.key === key) || null;
   const ctrip = kOf('ctrip'); const fund = kOf('fund_plan'); const other = kOf('other');
   req(ctrip && same(ctrip.fieldNames, ['总金额合计']) && same(ctrip.sourceOrder, [oa.formSourceCodes[0]]) && ctrip.onMissing === 'block', '11-26 13:38：携程差旅（kinds.ctrip）只取表单「总金额合计」，取不到阻断');
-  req(ctrip && ctrip.match.docNoPattern && new RegExp(ctrip.match.docNoPattern).test('ID0053') && same(ctrip.match.processTypes, ['report']), '11-26 13:38：携程差旅按 CLSQD 单号识别，且只在报销流程内');
+  // 脱敏单号不能作为正则验收样本。金额取数和报销分类须认同一种单号。
+  const classify = r.processClassify || {};
+  const travel = (classify.reportTypes || []).find(t => t.label === classify.ctripReportType);
+  req(travel && travel.docNo === '^CLSQD' && ctrip.match.docNoPattern === travel.docNo && same(ctrip.match.processTypes, ['report']),
+    '11-26 13:38：携程差旅按 CLSQD 单号识别，且只在报销流程内，单号规则须与 process-classify.json 一致');
   req(fund && same(fund.fieldNames, ['金额']) && same(fund.sourceOrder, [oa.formSourceCodes[0]]) && fund.onMissing === 'block' && fund.useStored !== true, '11-26 13:38：付款（资金计划，kinds.fund_plan）只取表单「金额」，取不到阻断（不认已入库金额）');
   req(fund && fund.match.docNoPattern === r.processClassify.plate.paymentPlanDocNoPattern && same(fund.match.processTypes, ['payment']), '11-26 13:38：资金计划单号规则须与 process-classify.json#plate.paymentPlanDocNoPattern 一致');
   req(other && same(other.match.processTypes, ['other']) && other.onMissing === 'not_required' && !other.match.docNoPattern && !other.match.titlePattern, '11-26 13:38：其他类（kinds.other）不需要金额，取不到为「无需金额」，不阻断');
@@ -233,4 +237,14 @@ function p2OaFlowLayout(c) {
   if (RF.platformRatePctByBook !== undefined) for (const [bk, v] of Object.entries(RF.platformRatePctByBook)) req(typeof v === 'number' && v > 0 && v <= 100, `oa-flow-layout.json：receiptFeeRules.platformRatePctByBook.${bk} 必须为 0–100 的费率（%）`);
 }
 
-module.exports = { p2OaAmount, p2ProjectResolve, p2StatusExempt, p2Identity, p2OaInterest, p2OaFlowLayout };
+function p2VoucherTodo(c) {
+  const s = c.rules.status;
+  req(typeof s.inScopeCode === 'string' && s.inScopeCode.trim(), 'status.json 须设置 inScopeCode');
+  const groups = Array.isArray(s.todoGroups) ? s.todoGroups.filter(g => g?.key === 'voucher') : [];
+  const states = groups[0]?.states;
+  req(groups.length === 1 && Array.isArray(states) && states.length && new Set(states).size === states.length &&
+    states.every(key => typeof key === 'string' && s.states[key]?.todo === true && s.states[key].group !== 'done'),
+  'status.json 凭证待办须唯一分组，状态须为已登记、非终态且不重复的待办');
+}
+
+module.exports = { p2OaAmount, p2ProjectResolve, p2StatusExempt, p2VoucherTodo, p2Identity, p2OaInterest, p2OaFlowLayout };

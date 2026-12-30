@@ -27,38 +27,36 @@ function periods(book) {
 }
 
 function board(q = {}) {
-  const repo = rt().repo;
-  const book = q.book || (require('./configView').defaultBook() || 'proj_a');
+  const { repo, R: { financeBoard: f } } = rt();
+  const book = q.book || require('./configView').defaultBook();
+  if (!book) throw new Error('未配置可用账簿');
   const period = q.period || latestPeriod(book);
   if (!period) {
     return { book, period: null, empty: true, message: '该账簿没有余额数据（需先跑余额抓取）', cards: [], cost: [], apList: [], staffList: [] };
   }
 
-  const cash = bal(book, period, '100501');
-  const reserve = bal(book, period, '101201');
-  const arMain = bal(book, period, '112201');
-  const arRecv = bal(book, period, '112203');
-  const staffLoan = bal(book, period, '122111');
-  const apMain = bal(book, period, '2202');
-  // 应收账款 = 112201 借 − 112203 贷（112203 的 cents 已是负数，不能再相减）
+  const cash = bal(book, period, f.cash);
+  const reserve = bal(book, period, f.reserve);
+  const arMain = bal(book, period, f.arMain);
+  const arRecv = bal(book, period, f.arRecv);
+  const staffLoan = bal(book, period, f.staffLoan);
+  const apMain = bal(book, period, f.apMain);
   const arNet = arMain.debitCents - arRecv.creditCents;
 
   const cards = [
-    { key: 'cash', label: '可用资金', code: '100501', cents: cash.cents, missing: !!cash.missing, note: '100501 期末借方 − 贷方' },
-    { key: 'reserve', label: '备用金', code: '101201', cents: reserve.cents, missing: !!reserve.missing, note: '101201 期末' },
+    { key: 'cash', label: '可用资金', code: cash.code, cents: cash.cents, missing: !!cash.missing, note: `${cash.code} 期末借方 − 贷方` },
+    { key: 'reserve', label: '备用金', code: reserve.code, cents: reserve.cents, missing: !!reserve.missing, note: `${reserve.code} 期末` },
     { key: 'ar', label: '应收账款（净）', cents: arNet,
-      formula: `${arMain.debitCents} − ${arRecv.creditCents}`, note: '112201 借 − 112203 贷',
+      formula: `${arMain.debitCents} − ${arRecv.creditCents}`, note: `${arMain.code} 借 − ${arRecv.code} 贷`,
       detail: { ar: arMain.debitCents, received: arRecv.creditCents } },
-    { key: 'staffLoan', label: '职工借款', code: '122111', cents: staffLoan.cents, note: '122111 借贷净额' },
-    { key: 'ap', label: '应付账款（借方净额）', code: '2202', cents: apMain.cents, note: '2202 借 − 贷' },
+    { key: 'staffLoan', label: '职工借款', code: staffLoan.code, cents: staffLoan.cents, note: `${staffLoan.code} 借贷净额` },
+    { key: 'ap', label: '应付账款（借方净额）', code: apMain.code, cents: apMain.cents, note: `${apMain.code} 借 − 贷` },
   ];
 
-  const apDetailCodes = ['220202', '220203', '220205', '220299'];
-  const apDetail = apDetailCodes.map(c => bal(book, period, c));
-
+  const apDetail = f.apDetailCodes.map(c => bal(book, period, c));
   const leaves = repo.all(`SELECT subject_code, subject_name, end_debit_cents, end_credit_cents
-    FROM v3_ncc_balance WHERE book=? AND period=? AND subject_code LIKE '5501%'
-      AND subject_name LIKE '%结算额%'`, [book, period]);
+    FROM v3_ncc_balance WHERE book=? AND period=? AND subject_code LIKE ?
+      AND subject_name LIKE ?`, [book, period, f.costPrefix + '%', '%' + f.settlementKeyword + '%']);
   const byGroup = new Map();
   for (const l of leaves) {
     const parts = String(l.subject_name || '').split('\\');
@@ -67,7 +65,7 @@ function board(q = {}) {
     byGroup.set(group, (byGroup.get(group) || 0) + v);
   }
   const cost = [...byGroup.entries()].map(([group, cents]) => ({ group, cents })).sort((a, b) => b.cents - a.cents);
-  for (const c of ['640301', '6602', '6603', '6801']) {
+  for (const c of f.extraCostCodes) {
     const b = bal(book, period, c);
     cost.push({ group: b.name || c, code: c, cents: b.cents });
   }

@@ -22,15 +22,8 @@ const start = process.argv[2] || `${year}-01`;
 const end = process.argv[3] || `${year}-${pad(now.getMonth() + 1)}`;
 const log = (m) => console.log(new Date().toISOString().slice(11, 19) + " " + m);
 
-// 账簿 → 易税项目（proId）。泽林实际发生额在 490MW 升压站(9011)，竹溪在电力口径(9010)
-const PROJECTS = [
-  { book: "proj_a", label: "松岭", proId: 9001, note: "【示例建工】示例发电改造项目" },
-  { book: "proj_c", label: "梅园", proId: 9002, note: "【示例建工】梅园新岭农林光互补光伏项目" },
-  { book: "proj_d", label: "泽林", proId: 9011, note: "【示例建工】枫林旗泽林490MW风电项目升压站建安工程" },
-  { book: "proj_d", label: "泽林", proId: 9003, note: "【示例建工】示例43MW光伏项目（2026 年无成本发生）" },
-  { book: "proj_b", label: "竹溪", proId: 9010, note: "【电力】示例客户A竹溪100MW风电项目" },
-  { book: "proj_b", label: "竹溪", proId: 9004, note: "【示例建工】示例客户A竹溪100MW风电项目（2026 年无成本发生）" },
-];
+const cfg = require("../../app/config").load();
+const { costs: PROJECTS } = require("../../domain/rules/yishuiProjects").projectTargets(cfg.books, cfg.rules);
 
 function monthsBetween(a, b) {
   const [y1, m1] = a.split("-").map(Number), [y2, m2] = b.split("-").map(Number);

@@ -61,13 +61,35 @@
       "note": "11 类流程类型及动作/发票需求；order=OA 筛选片固定顺序（2026-12-25 用户裁决）"
     },
     {
+      "key": "yishuiProjects",
+      "file": "rules/yishui-projects.json",
+      "title": "易税明细和成本抓取范围",
+      "domain": "发票",
+      "loader": "config",
+      "tests": ["tests/rules/config.test.js", "tests/rules/projects.test.js"],
+      "note": "发票明细只用同主体全名。成本统计可按账簿追加项目，不能由此扩大 T0 白名单。"
+    },
+    {
+      "key": "financeBoard",
+      "file": "rules/finance-board.json",
+      "title": "财务看板科目和辅助余额",
+      "domain": "结算",
+      "loader": "config",
+      "tests": ["tests/rules/config.test.js", "tests/rules/financeBoard.test.js"],
+      "note": "看板和辅助余额抓取共用职工借款与应付明细科目，结算额按科目前缀和名称筛选，追加成本不得重复统计。"
+    },
+    {
       "key": "status",
       "file": "rules/status.json",
       "title": "单据状态与分组（含 done 组 / exemptStates）",
       "domain": "状态",
       "loader": "config",
       "tests": [
-        "tests/frontend/p4t_third.test.js"
+        "tests/frontend/p4t_third.test.js",
+        "tests/rules/statusViews.test.js",
+        "tests/frontend/statusPresentation.test.js",
+        "tests/rules/config.test.js",
+        "tests/rules/financeBoard.test.js"
       ],
       "note": "closed/not_applicable/no_action 的 group=done（前端「需处理」统一守卫与后端 workbench/p4 聚合据此判定）；exemptStates=免票免流程状态"
     },
@@ -89,9 +111,11 @@
       "domain": "例外",
       "loader": "config",
       "tests": [
-        "tests/fixes/dedup_renumber_20261215.test.js"
+        "tests/fixes/dedup_renumber_20261215.test.js",
+        "tests/rules/config.test.js",
+        "tests/rules/statusViews.test.js"
       ],
-      "note": "derivable 必须登记在 types"
+      "note": "derivable 必须登记在 types。累计超占在闭环后仍供异常中心核查，不给终态单据追加待办或月结阻断。"
     },
     {
       "key": "cashflow",
@@ -533,7 +557,8 @@
       "file": "books.json",
       "title": "账簿注册表（唯一来源）",
       "loader": "config",
-      "note": "key/pk/yishui.proId 唯一；T0 proId 白名单来源"
+      "tests": ["tests/rules/config.test.js", "tests/rules/projects.test.js"],
+      "note": "key/pk/yishui.proId 唯一，T0 proId 白名单来源。scope.defaultBook 指定范围内的默认账簿。"
     },
     {
       "key": "oaFieldMap",

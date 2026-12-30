@@ -204,12 +204,15 @@ function build(cfg, db) {
   const voucherCtx = d => {
     const draft = draftByOa.get(d.id) || null; const binds = bindByOa.get(d.id) || []; const vs = vouByOa.get(d.id) || [];
     const ad = activeDraftByOa.get(d.id) || null;
-    return { hasDraft: !!draft, draftStatus: draft ? draft.status : null, activeDraftStatus: ad ? ad.status : null, boundCount: binds.length, postedCount: vs.filter(v => v.posting_status === 'posted').length };
+    return { hasDraft: !!draft, draftStatus: draft ? draft.status : null, activeDraftStatus: ad ? ad.status : null,
+      boundCount: binds.length, postedCount: vs.filter(v => v.posting_status === 'posted').length,
+      allocations: N.status.voucherAllocations(vs, amt3.get(d.id).ok ? amtOf(d) : null) };
   };
 
   const docState = new Map();
+  const reader = N.status.createStatusReader(R);
   for (const d of docs) {
-    let st = null; let cl = null; let ex = []; let error = null; let ctx = null;
+    let result = null; let error = null; let ctx = null;
     try {
       const judged = N.needInvoice.judge({ processType: d.process_type, needsInvoiceFinal: d.needs_invoice_final }, R);
       const invoices = baseInvoices(d);
@@ -236,8 +239,7 @@ function build(cfg, db) {
       // 2026-12-16 后续补票进度（与 statusModel 同口径）
       {
         const oaAmtC = ctx.oa.amountCents == null ? 0 : Number(ctx.oa.amountCents);
-        const vs0 = vouByOa.get(d.id) || [];
-        const allocatedCents = vs0.reduce((s, v) => s + (v.allocation_cents != null ? Number(v.allocation_cents) : oaAmtC), 0);
+        const allocatedCents = ctx.voucher.allocations.reduce((s, v) => s + Number(v.allocationCents), 0);
         const unbookedInvoiceCents = invoices.filter(i => !ivrByInv.has(i.id)).reduce((s, i) => s + (Number(i.totalCents) || 0), 0);
         ctx.deferred = { active: !!ctx.oa.invoiceShortDeferred, allocatedCents, remainingCents: Math.max(0, oaAmtC - allocatedCents), unbookedInvoiceCents };
       }
@@ -254,17 +256,17 @@ function build(cfg, db) {
           waived: !!ctx.oa.invoiceShortWaived, deferred: !!ctx.oa.invoiceShortDeferred, carry: !!ctx.oa.invoiceOverCarry, toleranceCents: R.closure.toleranceCents,
         };
       }
-      cl = ctx.closure; ex = N.exceptions.derive(ctx, R); st = N.status.compute(ctx, R);
+      result = reader.evaluate(ctx);
     } catch (e) { error = e.message; }
     const inScope = d.business_scope === R.status.inScopeCode;
     // 2026-12-23 统一守卫（与 workbench.live / 前端 needOfRow 同口径）：已终结（group=done）单据不再挂
     //   原因/阻断标记 —— 否则历史残留（如 oa_amount_unsourced）会让「已闭环/无需处理」的单据继续出现在待办与异常里。
-    const stGroup = st ? ((R.status.states || {})[st.status] || {}).group : null;
-    const terminal = stGroup === 'done';
+    const { status: st = null, statusView = reader.viewOf(null), exceptions = [], activeExceptions = [] } = result || {};
+    const terminal = statusView.terminal;
     const keys = new Set();
     if (inScope && !terminal && !amt3.get(d.id).ok) { put('oa_amount_unsourced', docItem(d, amt3.get(d.id).reason)); keys.add('oa_amount_unsourced'); }
     if (inScope && !terminal) {
-      for (const x of ex) {
+      for (const x of activeExceptions) {
         const rk = board.exceptionReason[x.type] || `exc:${x.type}`;
         if (rk === 'd5_missing' || rk === 'relation_conflict') { keys.add(rk); continue; }   // 发票级已逐张登记，单据只记关联
         const label = R.exceptions.types[x.type] ? R.exceptions.types[x.type].label : x.type;
@@ -279,7 +281,9 @@ function build(cfg, db) {
       }
       for (const v of vouByOa.get(d.id) || []) if ((vouState.get(v.id) || {}).blocked) keys.add('voucher_unbalanced');
     }
-    docState.set(d.id, { status: st ? st.status : null, nextAction: st ? st.nextAction : null, closure: cl, exceptions: ex, error, inScope, reasonKeys: [...keys], amount: amt3.get(d.id) });
+    docState.set(d.id, { status: st ? st.status : null, statusView, nextAction: st ? st.nextAction : null,
+      closure: (ctx && ctx.closure) || null, rawExceptions: exceptions, exceptions: activeExceptions,
+      error, inScope, reasonKeys: [...keys], amount: amt3.get(d.id) });
   }
 
   return {

@@ -279,6 +279,7 @@ export default {
       syncResult.open = true;
     }
     async function doSync() {
+      if (!syncConfirm.open || syncConfirm.busy) return;
       const sources = syncSources();
       if (!sources.length) { toast('至少勾选一个数据源', 'warn'); return; }
       if (!shouldSendWrite(writeInfo.value)) { toast(writeInfo.value.hint || '写操作暂不可用', 'warn'); return; }

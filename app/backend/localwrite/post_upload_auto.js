@@ -31,6 +31,7 @@ const VERSION = 'post-upload-auto-v1';
 let chain = Promise.resolve();
 const pending = new Map();      // `proId|deptId` → { meta, nos:Set }：同项目的票合并成一批
 let flushScheduled = false;
+let errorGroups = 0;           // 上次 drain 后出错的批次数，不留存票号或异常原文
 let oneRoundImpl = oneRound;    // 测试可替换（不碰外部）
 
 /** 入队执行，返回本轮结果（同步/脚本内上传用，可 await） */
@@ -70,9 +71,7 @@ function schedule(meta, invNos) {
   for (const n of invNos) g.nos.add(n);
   if (flushScheduled) return true;
   flushScheduled = true;
-  const job = chain.then(flush);
-  chain = job.then(() => null, () => null);
-  job.catch(() => { /* oneRound 自己写审计，这里只防未捕获拒绝 */ });
+  chain = chain.then(flush).catch(() => { errorGroups++; });
   return false;
 }
 
@@ -85,13 +84,18 @@ function schedule(meta, invNos) {
  */
 async function drain() {
   let rounds = 0;
+  let drained = false;
   for (;;) {
     const cur = chain;
     await cur;                       // chain 每节都吞错，只会 resolve
-    if (cur === chain && !flushScheduled && pending.size === 0) break;
+    drained = cur === chain && !flushScheduled && pending.size === 0;
+    if (drained) break;
     if (++rounds > 1000) break;      // 防御：极端情况下持续入队不空转
   }
-  return { drained: true, rounds };
+  const result = { drained, rounds };
+  if (errorGroups) result.errorGroups = errorGroups;
+  errorGroups = 0;
+  return result;
 }
 
 /** 把等待中的各项目批次依次跑完 */
@@ -99,11 +103,15 @@ async function flush() {
   flushScheduled = false;
   const groups = [...pending.values()];
   pending.clear();
-  const results = [];
   for (const g of groups) {
-    results.push(await oneRoundImpl({ ...g.meta, invNos: [...g.nos] }));
+    try {
+      const out = await oneRoundImpl({ ...g.meta, invNos: [...g.nos] });
+      if (out && out.errors && out.errors.length) errorGroups++;
+    } catch (_) {
+      // 已从 pending 取出所有项目。一组异常不能跳过后面的项目，也不能盲目重发。
+      errorGroups++;
+    }
   }
-  return results;
 }
 
 async function oneRound(opt = {}) {
@@ -121,6 +129,9 @@ async function oneRound(opt = {}) {
     });
     const notYet = (out.collect.items || []).filter(i => i.result === 'not-in-pool' || i.result === 'no-ys-id');
     if (notYet.length) out.errors.push(`${notYet.length} 张易税还查不到（入池/OCR 未完成），留给下轮同步`);
+    if (out.collect.failed) out.errors.push(`${out.collect.failed} 张采集未能核实成功，请核对项目归属与网关结果`);
+    const refused = (out.collect.items || []).filter(i => i.result === 'skipped');
+    if (refused.length) out.errors.push(`${refused.length} 张未采集：${refused[0].reason}`);
   } catch (e) {
     out.errors.push(`采集失败：${String(e.message || e).slice(0, 200)}`);
   }
@@ -257,6 +268,6 @@ module.exports = {
     /** 测试：直接入队（绕过 inTestRunner 拦截，仅供队列语义测试） */
     enqueueForTest(meta, invNos) { schedule(meta || {}, (invNos || []).map(String)); },
     /** 测试：清空队列与链状态 */
-    resetForTest() { chain = Promise.resolve(); pending.clear(); flushScheduled = false; oneRoundImpl = oneRound; },
+    resetForTest() { chain = Promise.resolve(); pending.clear(); flushScheduled = false; errorGroups = 0; oneRoundImpl = oneRound; },
   },
 };

@@ -40,7 +40,6 @@ function createApi(cfg, db) {
   // 11-26 11:45：三方对比 OA 合计与规则层/读模型统一口径（oa-amount.json：先标题金额，再表单字段），不再另设对比字段优先级
   const M = q => getModel(cfg, db, { refresh: q.get('refresh') === '1' });
   const statusMeta = R.status.states;
-  const exemptSet = new Set(N.status.exemptStates(R));
   const excLabel = t => (R.exceptions.types[t] ? R.exceptions.types[t].label : t);
 
   const reasonMeta = (m, key) => {
@@ -56,7 +55,6 @@ function createApi(cfg, db) {
   // 2026-12-22：月结清单「卡住」口径 —— 只算未闭环单据（status group !== 'done'）。
   //   发票/凭证/草稿级原因按关联单据判定是否仍未闭环，期间按关联单据的业务月归属
   //   （原实现直接取原因全集：已闭环单据上的历史发票/异常也被计入，5–8 月全闭环仍显示发票匹配卡住）。
-  const isDoneStatus = st => ((statusMeta[st] || {}).group === 'done');
   const linkRevCache = new WeakMap();
   const linkRevOf = m => {
     let r = linkRevCache.get(m);
@@ -76,7 +74,7 @@ function createApi(cfg, db) {
   const openDocIdsOf = (m, item, sc) => {
     return linkedDocIds(m, item).filter(id => {
       const d = m.docById.get(id); const st = m.docState.get(id);
-      if (!d || !st || !st.inScope || isDoneStatus(st.status)) return false;
+      if (!d || !st || !st.inScope || st.statusView.terminal) return false;
       if (sc.book && d.project !== sc.book) return false;
       if (sc.period && m.monthOf(d.business_date || d.completed_at) !== sc.period) return false;
       return true;
@@ -104,10 +102,10 @@ function createApi(cfg, db) {
     const ds = docsIn(m, sc); const blockedKeys = new Set([...cols.decide, ...cols.wait].map(x => x.key));
     let inProgress = 0, closed = 0, na = 0;
     for (const d of ds) {
-      const s = m.docState.get(d.id); const g = (statusMeta[s.status] || {}).group;
-      if (s.status === 'closed') closed++;
-      else if (g === 'done') na++;
-      else if (!s.reasonKeys.some(k => blockedKeys.has(k))) inProgress++;
+      const s = m.docState.get(d.id);
+      if (s.statusView.exempt) na++;
+      else if (s.statusView.terminal) closed++;
+      else if (s.statusView.todo && !s.reasonKeys.some(k => blockedKeys.has(k))) inProgress++;
     }
     const ac = m.board.autoCounts;
     cols.auto = [
@@ -233,7 +231,7 @@ function createApi(cfg, db) {
     const amountSourceText = a => (!a || !a.ok ? '' : (a.fieldKey ? `${a.reason}「${fieldName(a.fieldKey)}」` : a.reason));
     const nccCents = vous.length ? sum(vous.map(v => (v.allocationCents != null ? v.allocationCents : v.debitCents))) : null;
     // 链路节点判定（2026-12-08，口径对齐 2.1 vouchers.html#chainCell）+ 节点文案
-    const allSkip = exemptSet.has(s.status);
+    const allSkip = s.statusView.exempt;
     const keptOf = inv => (inv.yishuiLines || []).filter(l => l.dedupe === 'kept');
     const ysSubmittedOf = inv => { const ls = keptOf(inv); return ls.length > 0 && ls.every(l => YS_SUBMITTED.includes(String(l.operateStatus || ''))); };
     const ysWbOf = inv => {
@@ -260,6 +258,11 @@ function createApi(cfg, db) {
       if (st.key === 'yishui') return { key: 'yishui', label: st.label, state: invSkip ? 'skip' : (invs.length === 0 ? 'todo' : (ysAllSubmitted ? 'done' : 'current')), amountCents: ysAll.length ? sum(ysAll.map(l => l.amountTaxCents)) : null, status: invs.length ? `${ysDoneCount}/${invs.length} 张已提交` : '', source: '易税 operate_status（10/15/20=已提交）' };
       return { key: st.key, label: st.label, state: invSkip ? 'skip' : wbState, amountCents: null, status: invs.length === 0 ? '' : (wbFlags.every(x => x === null) ? '待凭证写入 NCC' : `已回写 ${wbDoneCount}/${invs.length} 张`), source: '易税 book_period / book_no' };
     });
+    // 免流程单据的金额与来源仍可查，节点不再提示办理。已闭环单据的历史异常不能推定为成功。
+    if (s.statusView.terminal) for (const step of steps) {
+      if (allSkip) step.state = 'skip';
+      else if (step.state === 'blocked') step.state = 'unknown';
+    }
     // 三方对比（P4 修订 11-26）：合计行严格比对 + 按业务键对齐（票号 → 费用项目/科目映射 → 未对齐），不按金额排序硬对齐
     const oaCmp = amount;   // 与规则层 / 读模型同一结果（oa-amount.json），不另算
     const mapCfg = ALIGN.mapping; const oaItemMap = mapCfg.oaCostItem || {};
@@ -291,13 +294,14 @@ function createApi(cfg, db) {
     // 阻断原因 + 裁决/fact
     const myObj = new Set([`oa:${id}`, ...invs.map(i => `invoice:${i.id}`), ...vous.map(v => `voucher:${v.id}`)]);
     const blockers = [];
-    for (const [key, mp] of m.reasons) {
-      const hits = [...mp.values()].filter(i => myObj.has(`${i.objectType}:${i.objectId}`));
-      if (!hits.length) continue;
-      const meta = reasonMeta(m, key);
-      blockers.push({ key, label: meta.label, column: meta.column, grey: !!meta.grey, desc: meta.desc || null, refs: meta.refs || [], details: hits.map(h => ({ objectType: h.objectType, objectId: h.objectId, docNo: h.docNo, reason: h.reason })) });
-    }
-    if ((statusMeta[s.status] || {}).group !== 'done') {
+    if (!s.statusView.terminal) {
+      // 全局发票原因仍服务于其他关联单据，不能重新挂到已终结的本单。
+      for (const [key, mp] of m.reasons) {
+        const hits = [...mp.values()].filter(i => myObj.has(`${i.objectType}:${i.objectId}`));
+        if (!hits.length) continue;
+        const meta = reasonMeta(m, key);
+        blockers.push({ key, label: meta.label, column: meta.column, grey: !!meta.grey, desc: meta.desc || null, refs: meta.refs || [], details: hits.map(h => ({ objectType: h.objectType, objectId: h.objectId, docNo: h.docNo, reason: h.reason })) });
+      }
       for (const c of (s.closure && s.closure.checks) || []) if (!c.ok && c.blocking !== false && !(c.detail && c.detail.skipped)) blockers.push({ key: 'closure:' + c.key, label: `未满足：${c.label}`, column: 'wait', desc: null, refs: [], details: [] });
     }
     // 2026-12-16：外部写操作记录改读 outbox（v3_external_write，唯一真相；writeback_log 是 2.1 起就从未写入的死表）。
@@ -326,10 +330,10 @@ function createApi(cfg, db) {
     return { ok: true, data: {
       events,
       oa: { id: d.id, docNo: d.doc_no, title: d.title, applicant: d.applicant, department: d.department, project: d.project, projectLabel: m.bookLabel(d.project), processType: d.process_type, completedAt: d.completed_at, businessDate: d.business_date, amountCents: amount.amountCents, amountSource: amount.source || null },
-      status: s.status, statusLabel: (statusMeta[s.status] || {}).label || s.status, severity: (statusMeta[s.status] || {}).severity || 'muted', nextAction: s.nextAction,
+      status: s.status, statusView: s.statusView, statusLabel: (statusMeta[s.status] || {}).label || s.status, severity: (statusMeta[s.status] || {}).severity || 'muted', nextAction: s.nextAction,
       steps, compare: { columns: ['oa', 'ncc', 'yishui'], total, rows, groups: cmp.groups, notes, toleranceCents: cfg.app.thresholds.amountToleranceCents, unit: 'cents',
         dedupe: { kept: dd.kept.length, stale: dd.stale.length, ties: ysTies.length }, oaAmountField: oaCmp.ok ? oaCmp.fieldKey || oaCmp.source : null },
-      invoices: invs, vouchers: vous, blockers, exceptions: s.exceptions || [], builtAt: m.builtAt,
+      invoices: invs, vouchers: vous, blockers, exceptions: s.exceptions, rawExceptions: s.rawExceptions, builtAt: m.builtAt,
     } };
   }
 

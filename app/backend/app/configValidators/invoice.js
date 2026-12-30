@@ -132,4 +132,37 @@ function p2InvoiceTickets(c) {
   req(Array.isArray(it.excludeSalesStates) && it.excludeSalesStates.every(x => typeof x === 'string' && x.trim()), 'invoice-ticket.json#excludeSalesStates 必须为字符串数组（易税销项作废状态码，唯一来源）');
 }
 
-module.exports = { validate, p2D2, p2D3, p2D5Template, p2InvoiceMatch, p2SellerTax, p2InvoiceTickets };
+function p2YishuiProjects(c) {
+  const r = c.rules.yishuiProjects;
+  const src = 'yishui-projects.json';
+  req(r && /^【[^【】\s]+】$/.test(r.invoiceEntity), src + ' 必须指定完整的发票主体前缀');
+  req(Array.isArray(r.books) && r.books.length, src + ' 缺少抓取账簿');
+  const registry = new Map(c.books.books.map(b => [b.key, b]));
+  const keys = new Set();
+  const ids = new Set(c.books.books.map(b => Number(b.yishui.proId)));
+  const names = new Set();
+  function checkName(name) {
+    const full = typeof name === 'string' && name.replace(/\s+/g, '');
+    req(full && full.startsWith(r.invoiceEntity) && full !== r.invoiceEntity && !names.has(full),
+      src + ' 发票项目须为同一主体下唯一的完整名称');
+    names.add(full);
+  }
+  for (const entry of r.books) {
+    const book = registry.get(entry?.key);
+    req(book && !keys.has(entry.key), src + ' 账簿必须已登记且不重复');
+    keys.add(entry.key);
+    const id = Number(book.yishui.proId);
+    req(Number.isSafeInteger(id) && id > 0 && String(id) === String(book.yishui.proId), src + ' 主项目号须能无损转为正整数');
+    checkName(book.yishui.proName);
+    req(entry.extraCosts === undefined || Array.isArray(entry.extraCosts), src + ' extraCosts 必须是数组');
+    for (const extra of entry.extraCosts || []) {
+      req(Number.isSafeInteger(extra?.proId) && extra.proId > 0 && !ids.has(extra.proId), src + ' 追加项目号无效或重复');
+      ids.add(extra.proId);
+      req(typeof extra.name === 'string' && extra.name.trim() && typeof extra.invoiceDetail === 'boolean',
+        src + ' 追加成本项目须提供名称和 invoiceDetail 开关');
+      if (extra.invoiceDetail) checkName(extra.name);
+    }
+  }
+}
+
+module.exports = { validate, p2D2, p2D3, p2D5Template, p2InvoiceMatch, p2SellerTax, p2InvoiceTickets, p2YishuiProjects };

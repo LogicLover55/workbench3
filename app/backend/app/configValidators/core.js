@@ -54,6 +54,10 @@ function books(c) {
     req(!seenPks.has(b.pk), `账簿 pk 重复：${b.pk}（${b.key}）`); seenPks.add(b.pk);
     req(b.yishui && /^\d+$/.test(String(b.yishui.proId || '')), `账簿 ${b.key} 缺 yishui.proId`);
   }
+  const preferred = c.books.scope?.defaultBook;
+  if (preferred !== undefined) {
+    req(list.some(b => b.key === preferred && b.inScope), 'books.json 的 scope.defaultBook 必须是范围内已登记的账簿');
+  }
   // 既有账套的回归保护（2026-11-11 用户裁决）：只对存在的 key 校验，新增账套不受此约束
   const kz = list.find(b => b.key === 'proj_d');
   if (kz) req(kz.yishui.proId === '9003', 'F-086：枫林只取易税项目 9003');

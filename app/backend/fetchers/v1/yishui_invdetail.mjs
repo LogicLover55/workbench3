@@ -17,19 +17,9 @@ const core = require("./lib/core.cjs");   // P0：响应码校验 / 空结果熔
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = ((process.env.YISHUI_DATA_DIR || path.join(HERE, "data")).replace(/[\\/]+$/, "")) + "/";
 const log = (m) => console.log(new Date().toISOString().slice(11, 19) + " " + m);
-const readJson = (p, dft) => { try { return JSON.parse(fs.readFileSync(p, "utf-8")); } catch (e) { return dft; } };
-
-// 账簿 → 易税项目关键词（可在 data/yishui_projects.json 覆盖）
-// ⚠️ 2026-11-06 纠错：易税里每个项目都有【示例建工】/【电力】两份同名项目（9001/9016 松岭、9004/9010 竹溪、
-//    9002/9012 梅园、9003/9013 与 9011/9014 泽林）。原来用纯项目名 includes 匹配 → 两个主体全抓且都标同一 book，
-//    把【电力】公司的票抓进示例建工账簿（9010 混入 65 行）。现一律用【示例建工】全名 + 等于匹配。
-const BOOK_KEYWORDS = {
-  proj_a: ["【示例建工】示例发电改造项目"],
-  proj_c: ["【示例建工】梅园新岭农林光互补光伏项目"],
-  proj_d: ["【示例建工】示例43MW光伏项目", "【示例建工】枫林旗泽林490MW风电项目升压站建安工程"],
-  proj_b: ["【示例建工】示例客户A竹溪100MW风电项目"],
-};
-const override = readJson(path.join(DIR, "yishui_projects.json"), null);
+const cfg = require("../../app/config").load();
+const { invoiceNames: BOOK_KEYWORDS } = require("../../domain/rules/yishuiProjects").projectTargets(cfg.books, cfg.rules);
+const entity = cfg.rules.yishuiProjects.invoiceEntity;
 
 // 名称匹配：去空白后比较。带主体前缀【…】的关键词必须全名相等，避免【电力】同名项目混入；
 // 不带前缀的旧写法仍允许包含匹配（兼容手工传参），但会打警告。
@@ -113,10 +103,10 @@ try {
       targets.push(...list);
     }
   }
-  // 主体兜底：本工作台账簿都是【示例建工】，命中【电力】/其它主体一律拒收（防再次串项）
-  const foreign = targets.filter(t => /^【(?!示例建工)/.test(norm(t.name)));
+  // 手工传参也不能串到其他主体。
+  const foreign = targets.filter(t => norm(t.name).startsWith("【") && !norm(t.name).startsWith(entity));
   if (foreign.length) {
-    log("✗ 命中非【示例建工】主体项目，已中止：" + foreign.map(t => t.id + ":" + t.name).join(" · "));
+    log("✗ 命中非" + entity + "主体项目，已中止：" + foreign.map(t => t.id + ":" + t.name).join(" · "));
     core.logRun({ task: "ys_invdetail", status: "fail", code: "FOREIGN_ENTITY", msg: foreign.map(t => t.id + ":" + t.name).join(";") });
     process.exit(1);
   }

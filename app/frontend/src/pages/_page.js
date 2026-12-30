@@ -12,6 +12,8 @@ import { fieldName } from '../lib/labels.js';
 import { keyAction } from '../lib/keys.js';
 import { applyChipOrder, moveChip, loadChipOrder, saveChipOrder } from '../lib/chipOrder.js';
 import { loadPageSize, savePageSize } from '../lib/pager.js';
+import { createPageLoader } from '../lib/pageLoader.js';
+import { useRowDrawer } from '../lib/useRowDrawer.js';
 import { api, performWrite, WRITES, previewBatch, BATCH_CONFIRM_KEYS, DECISION_CONFIRM, PREVIEW_CONFIRM_KEYS, previewTransferVoucher, INFO_CONFIRM_KEYS, previewRefresh, FORM_CONFIRM, FILE_CONFIRM_KEYS, setRunAllProgress } from '../api/endpoints.js';
 import DataTable from '../components/DataTable.js';
 import KpiBar from '../components/KpiBar.js';
@@ -79,9 +81,6 @@ export function definePage(def) {
       // 这种需要两个维度同时生效的场景——chips 是单选，塞进第一维会把流程类型清掉。
       const chip2Key = ref(q().chip2 || null);
       const selectedRows = ref([]);
-      // stamp：抽屉数据版本号。每次 openRow / 写操作后刷新都会 +1，
-      //   传给详情里的「凭证草稿」区块，让它在 oaId 不变时也能重新拉一次（生成草稿后立即出现）。
-      const drawer = reactive({ open: false, row: null, loading: false, error: '', data: null, key: null, stamp: 0 });
       const confirm = reactive({ open: false, key: null, rows: [], busy: false,
         // 2026-12-03 第 5 批：建批次要逐字输入合计金额（护栏与 2.1 一致）。打开确认框时先干跑
         // 一次拿 totalText 显示出来，用户照抄输入；干跑失败（未勾选/候选过期）就直接在框里报错。
@@ -98,7 +97,7 @@ export function definePage(def) {
         // 2026-12-03 第 8 批：后台任务型（候选刷新）——先看说明/当前计数/上次结果
         needInfo: false, info: null, infoError: '', withIssued: false,
         // 2026-12-03 P9 §3：手工添加候选——确认框里直接填表单字段
-        needForm: false, fields: [], formError: '',
+        needForm: false, formReady: false, fields: [], formError: '',
         // 2026-12-07 P5：一键四类是多阶段后台任务（5–8 分钟），确认框里要能看到跑到第几类
         progress: '',
         // 2026-12-07 P5：发票上传要在确认框里选文件（PDF 多选）。File 对象不放进 reactive
@@ -107,6 +106,13 @@ export function definePage(def) {
         // 2026-12-10 Q2：上传发票分「正式发票（PDF → 易税 OCR）」与「形式发票（按凭证成本费用科目推导金额）」
         //   fi = form invoice。type:'normal'|'form'；plan 来自 GET .../form-invoice-plan（只读预演）。
         fi: { type: 'normal', loading: false, error: '', plan: null, items: [], hint: '', date: '' } });
+
+      // 同一动作可连续打开不同单据。每次打开或重新预演都要丢弃上一次的结果和错误。
+      let previewVersion = 0;
+      function beginPreview() {
+        const version = ++previewVersion;
+        return () => confirm.open && version === previewVersion;
+      }
 
       /* 2026-12-07 P5：确认框里选中的 PDF（File 对象，刻意不进 reactive —— 代理后的 File
        * 交给 FileReader 会读失败）。只把文件名回显到 confirm.fileText。 */
@@ -145,12 +151,14 @@ export function definePage(def) {
         if (confirm.fi.type === 'form' && !confirm.fi.plan) loadFormPlan();
       }
       async function loadFormPlan() {
+        const current = beginPreview();
         const row = (confirm.rows || [])[0] || {};
         const id = (row && (row.oaId ?? row.oa_id ?? row.id ?? row.voucherId ?? row.draftId)) ?? null;
         const isOa = confirm.key === 'invoices.uploadOaTicket';
         confirm.fi.loading = true; confirm.fi.error = '';
         try {
           const d = isOa ? await api.oa.formInvoicePlan(id) : await api.vouchers.formInvoicePlan(id);
+          if (!current()) return;
           const plan = (d && d.data) || d || {};
           confirm.fi.plan = plan;
           confirm.fi.hint = plan.hint || '';
@@ -166,9 +174,10 @@ export function definePage(def) {
           }));
           if (plan.formAllowed === false) confirm.fi.error = plan.formBlockedReason || '本凭证不能录形式发票';
         } catch (e) {
+          if (!current()) return;
           confirm.fi.error = friendlyError(e);
           confirm.fi.plan = null; confirm.fi.items = [];
-        } finally { confirm.fi.loading = false; }
+        } finally { if (current()) confirm.fi.loading = false; }
       }
       function fiTotal() {
         return (confirm.fi.items || []).filter(i => i.on)
@@ -220,8 +229,8 @@ export function definePage(def) {
       // periodChosen：用户在本页签是否主动点过月份条。为 false 时 period 只是「默认当月」的占位值，
       //   像凭证草稿这种「按业务期间落库、跨月都要看」的列表应忽略它（否则生成的草稿换个期间就"消失"）。
       const ctx = () => ({ book: app.book, period: period.value, periodChosen: chosen.value, query: q(), search: T.search.value || '' });
-      const cache = new Map();
-      let seq = 0; let dirty = false;
+      const loader = createPageLoader(st);
+      let dirty = false;
       const allRowsRaw = computed(() => (st.data ? safe(() => (tab.value.rows ? tab.value.rows(st.data, ctx()) : findArray(st.data)), []) || [] : []));
 
       // ---- 服务端维度（paged）：KPI / 筛选片的 where 合并为请求参数 ----
@@ -264,25 +273,27 @@ export function definePage(def) {
 
       async function load(force) {
         const t = tab.value;
-        if (!T.active.value && !force) { dirty = true; return; }
+        if (!T.active.value && !force) { dirty = true; loader.cancel(); return; }
         dirty = false;
-        if (!t.load) { st.data = {}; st.error = null; return; }
+        if (!t.load) return loader.load();
         const p = t.paged ? pgParams() : null;
         const ck = `${t.source || t.key}|${app.book}|${period.value}|${JSON.stringify(q().reason || '')}${JSON.stringify(q().status || '')}${hasPeriod.value ? '' : JSON.stringify(q().period || '')}|${viewVal.value || ''}|${p ? JSON.stringify(p) : ''}`;
-        if (!force && cache.has(ck)) { st.data = cache.get(ck); st.error = null; return; }
-        const my = ++seq; st.loading = true; st.error = null;
-        try {
-          const d = await t.load(ctx(), p);
-          if (my !== seq) return;
-          st.data = d; cache.set(ck, d);
-          if (t.paged && d && d.page && d.page !== pg.page) { pg.page = d.page; T.setQuery({ p: d.page > 1 ? d.page : null }); }
-        } catch (e) { if (my === seq) { st.error = e; st.data = null; } }
-        finally { if (my === seq) st.loading = false; }
+        return loader.load({
+          key: ck, force, request: () => t.load(ctx(), p),
+          onLoaded(d) {
+            if (t.paged && d && d.page && d.page !== pg.page) { pg.page = d.page; T.setQuery({ p: d.page > 1 ? d.page : null }); }
+          },
+        });
       }
       const reload = () => { if (app.booted) load(false); };
       watch(() => q().tab, t => { const k = tabs.some(x => x.key === t) ? t : tabs[0].key; if (k !== tabKey.value) { tabKey.value = k; kpiKey.value = null; chipKey.value = null; pg.page = 1; } });
-      watch([() => q().reason, () => q().status, () => q().book], () => { drawer.open = false; drawer.row = null; drawer.key = null; pg.page = 1; });
+      watch([() => q().reason, () => q().status, () => q().book], () => { closeDrawer(); pg.page = 1; });
       watch(() => q().kpi, k => { if ((k || null) !== kpiKey.value) kpiKey.value = k || null; });
+      // 切表时先恢复本表分页和排序，再让加载监听器构造请求与缓存键。
+      watch(tabKey, () => {
+        pg.pageSize = loadPageSize(storage, tableId.value);
+        pg.sort = null; pg.dir = null;
+      }, { flush: 'sync' });
       // 2026-12-08：q().view / q().chip2 也进依赖——深链或页签切回时按链接里的视图重新取数
       watch([tabKey, () => app.booted, () => q().reason, () => q().status, () => q().view, () => q().chip2, () => (hasPeriod.value ? null : q().period)], () => { pg.page = Number(q().p) > 0 ? Number(q().p) : 1; reload(); }, { immediate: true });
       watch([() => app.book, period], () => { pg.page = 1; if (q().p) T.setQuery({ p: null }); reload(); });   // 换账簿 / 本模块期间：回到第 1 页
@@ -291,7 +302,6 @@ export function definePage(def) {
       //   11-26 13:38：没有期间的模块（OA / 发票 / 闭环）不切期间；链接期间只随 reason/status 跳转筛选保留在页签参数里，否则去掉
       watch(() => q().period, v => { if (v == null || v === '') return; if (hasPeriod.value) { setModulePeriod(modKey, v === 'all' ? '' : v); T.setQuery({ period: null }); } else if (!(q().reason || q().status)) T.setQuery({ period: null }); }, { immediate: true });
       watch([() => q().reason, () => q().status], ([a, b]) => { if (!hasPeriod.value && !a && !b && q().period) T.setQuery({ period: null }); });
-      watch(tabKey, () => { pg.pageSize = loadPageSize(storage, tableId.value); pg.sort = null; pg.dir = null; });
       // 搜索：paged 走服务端 keyword（300ms 防抖），否则本地过滤
       let kwTimer = null;
       watch(() => T.search.value, v => {
@@ -394,38 +404,7 @@ export function definePage(def) {
         return d || null;
       });
       const rowKeyOf = r => { const rk = tab.value.rowKey; return typeof rk === 'function' ? rk(r) : (rk ? r[rk] : null); };
-      async function openRow(r) {
-        drawer.open = true; drawer.row = r; drawer.data = null; drawer.error = ''; drawer.key = rowKeyOf(r);
-        drawer.stamp = (drawer.stamp || 0) + 1;
-        const d = detail.value;
-        if (d && d.load) {
-          const k = drawer.key; drawer.loading = true;
-          try {
-            const v = await d.load(r, ctx());
-            if (drawer.key === k) {
-              drawer.data = v;
-              // 2026-12-10（用户实测：上传形式发票后看不到「提交易税」，要重开抽屉才出现）：
-              //   行级按钮的 when 读的是 drawer.row（列表行快照）。列表有 KPI/筛选片时，写完这一行
-              //   往往不再命中当前筛选（「待上传发票」→「待提交易税」），refreshDrawer 在 rows 里
-              //   找不到它，只能沿用旧快照 → 按钮停在旧状态。详情接口每次都现算 chain，
-              //   这里以详情为准回填，按钮判定不再依赖列表行是否还留在筛选结果里。
-              if (v && v.chain && drawer.row === r) drawer.row = Object.assign({}, r, { chain: v.chain });
-            }
-          }
-          catch (e) { if (drawer.key === k) drawer.error = friendlyError(e); }
-          finally { if (drawer.key === k) drawer.loading = false; }
-        }
-      }
-      /** 写操作成功后刷新抽屉：drawer.row 是打开时的快照，不换掉的话
-       *  行级按钮的 when（按 status 判定）用的还是旧状态 —— 典型表现就是「生成草稿后生成按钮还在」。 */
-      function refreshDrawer() {
-        if (!drawer.open || drawer.key == null) return;
-        const k = String(drawer.key);
-        const fresh = (rows.value || []).find(r => String(rowKeyOf(r)) === k);
-        openRow(fresh || drawer.row);
-      }
-      const focusRow = r => { if (drawer.open) openRow(r); };
-      const closeDrawer = () => { drawer.open = false; drawer.row = null; drawer.key = null; };
+      const { drawer, openRow, refreshDrawer, focusRow, closeDrawer } = useRowDrawer({ rows, rowKeyOf, detail, ctx });
       // 2026-12-21 F6：抽屉基础动作——去处理（按页面映射下一步）；「看口径」实测没必要已删
       const drawerNextLabel = computed(() => (PAGE_NEXT[def.name] ? PAGE_NEXT[def.name].label : ''));
       function goDrawerNext() { const n = PAGE_NEXT[def.name]; if (n) navigate(n.target, {}); }
@@ -484,6 +463,7 @@ export function definePage(def) {
 
       // 2026-12-15：批量动作可按行过滤（如批量重新回写只处理勾选中有 rewrite15 的凭证）——when 写在页面 writes 里
       async function askWrite(key, list, prefillArg) {
+        if (confirm.busy) { toast('上一项操作仍在执行，请稍后再试', 'warn'); return; }
         let rowsIn = list || [];
         const bw = writesList().find(w => w.key === key && (w.scope || 'row') === 'batch' && typeof w.when === 'function');
         if (bw) {
@@ -494,6 +474,7 @@ export function definePage(def) {
           }
         }
         confirm.key = key; confirm.rows = rowsIn; confirm.open = true;
+        const current = beginPreview();
         // 2026-12-09：行内动作可带预填（如「解绑」点的是哪张票），第三参透传给 FORM_CONFIRM.load
         confirm.prefill = arguments.length > 2 ? arguments[2] : null;
         confirm.progress = '';
@@ -513,7 +494,6 @@ export function definePage(def) {
         confirm.needVerify = key === 'oa.manualDecide';
         confirm.vc.loading = false; confirm.vc.error = ''; confirm.vc.ctx = null; confirm.vc.kind = '';
         confirm.vc.basis = 'approved'; confirm.vc.basisCents = ''; confirm.vc.amountYuan = ''; confirm.vc.decisionType = '';
-        if (confirm.needVerify) { await loadVerifyContext(key); return; }
         // 发起日期只对转账批次有意义（备用金补足表按付款日期取区间，没有发起日期）
         confirm.date = (key === 'transfer.batch' && !confirm.date) ? new Date().toLocaleDateString('sv-SE') : confirm.date;
         // 表单型（手工添加候选）：字段定义来自 endpoints 的 FORM_CONFIRM
@@ -524,22 +504,28 @@ export function definePage(def) {
         confirm.formValues = null;
         confirm.fields = fc && Array.isArray(fc.fields) ? fc.fields.map(f => ({ ...f, v: '' })) : [];
         confirm.formError = '';
+        confirm.formReady = typeof fc?.load !== 'function';
+        confirm.needInfo = INFO_CONFIRM_KEYS.has(key); confirm.info = null; confirm.infoError = ''; confirm.withIssued = false;
+        confirm.needPreview = PREVIEW_CONFIRM_KEYS.has(key); confirm.plans = []; confirm.planReady = 0; confirm.planBlocked = 0; confirm.planError = '';
+        if (confirm.needVerify) { await loadVerifyContext(current); return; }
         if (fc && typeof fc.load === 'function') {
           try {
             // 2026-12-09 修既有 bug：这里原来传的是 detail.value（= tab.detail 配置对象，没有 .data），
             //   第二参永远是 undefined —— 解绑单据/解绑发票的候选下拉因此一直是空的。
             //   抽屉里的详情数据在 drawer.data（打开抽屉时 load 回来的对象）。
             const dyn = await fc.load(confirm.rows, drawer.data, confirm.prefill);
-            if (confirm.key !== key) return;   // 期间用户已切到别的动作
+            if (!current()) return;
             if (Array.isArray(dyn)) confirm.fields = dyn.map(f => ({ ...f, v: f.v == null ? '' : f.v }));
+            confirm.formReady = true;
           } catch (e) {
-            if (confirm.key === key) confirm.formError = '读取候选失败：' + friendlyError(e);
+            if (current()) confirm.formError = '读取候选失败：' + friendlyError(e);
+            return;
           }
         }
         // 后台任务型（候选刷新）：先干跑拿说明/当前计数/上次结果，让用户知道要等多久、上次跑成没成
-        confirm.needInfo = INFO_CONFIRM_KEYS.has(key); confirm.info = null; confirm.infoError = ''; confirm.withIssued = false;
         if (confirm.needInfo) {
-          await loadInfo(key);
+          await loadInfo(current);
+          if (!current()) return;
           // P9 §2.1：上一次还在跑就别再让他点第二次——后端会 BUSY 拒绝，但先说清楚在跑哪一步
           const last = confirm.info && confirm.info.last;
           if (last && last.running) {
@@ -550,11 +536,10 @@ export function definePage(def) {
           return;
         }
         // 预演型：先跑一次 plan，把"可生成几张 + 每张分录"摆出来
-        confirm.needPreview = PREVIEW_CONFIRM_KEYS.has(key); confirm.plans = []; confirm.planReady = 0; confirm.planBlocked = 0; confirm.planError = '';
         if (confirm.needPreview) {
           try {
             const d = await previewTransferVoucher(confirm.rows);
-            if (confirm.key !== key) return;
+            if (!current()) return;
             const plans = Array.isArray(d && d.plans) ? d.plans : [];
             const money = c => (Number(c || 0) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
             confirm.planReady = Number((d && d.readyCount) || 0);
@@ -570,7 +555,7 @@ export function definePage(def) {
               })),
             }));
           } catch (e) {
-            if (confirm.key === key) confirm.planError = friendlyError(e);
+            if (current()) confirm.planError = friendlyError(e);
           }
           return;
         }
@@ -578,34 +563,34 @@ export function definePage(def) {
         // 建批次：先干跑（后端 apply:false 只读推演，不写文件不写库），把合计金额摆出来
         try {
           const d = await previewBatch(key, confirm.rows, confirm.key === 'transfer.batch' && confirm.date ? { date: confirm.date } : null);
-          if (confirm.key !== key) return;   // 期间用户已切到别的动作
+          if (!current()) return;
           confirm.totalText = String((d && d.totalText) || '');
           const n = d && (d.itemCount ?? d.docCount);
           confirm.itemText = n != null ? `${n} 条` : '';
         } catch (e) {
-          if (confirm.key === key) confirm.previewError = friendlyError(e);
+          if (current()) confirm.previewError = friendlyError(e);
         }
       }
       /* ── 2026-12-23：人工核实统一面板（oa.manualDecide）──
        * 打开确认框先拉 GET /api/oa/docs/:id/verify-context（只读）：
        *   诊断（金额/发票/差额/未过校验/未决异常/共票组）+ 按诊断过滤的可用裁定 + 每项裁定的影响预览。
        * 用户选定裁定后按类型补输入项（基准方与金额 / 修正金额 / 撤销对象 / 说明），确认才落库。 */
-      async function loadVerifyContext(key) {
+      async function loadVerifyContext(current) {
         const row = (confirm.rows || [])[0] || {};
         const id = row.oaId ?? row.oa_id ?? row.object_id ?? row.objectId ?? row.id ?? null;
         confirm.vc.loading = true; confirm.vc.error = ''; confirm.vc.ctx = null;
         try {
           const d = await api.oa.verifyContext(id);
-          if (confirm.key !== key) return;
+          if (!current()) return;
           confirm.vc.ctx = d;
           const opts = (d && d.options) || [];
           const first = opts.find(o => o.available) || opts[0] || null;
           confirm.vc.kind = first ? first.kind : '';
           applyVerifyDefaults();
         } catch (e) {
-          if (confirm.key === key) confirm.vc.error = friendlyError(e);
+          if (current()) confirm.vc.error = friendlyError(e);
         } finally {
-          if (confirm.key === key) confirm.vc.loading = false;
+          if (current()) confirm.vc.loading = false;
         }
       }
       const vcCurrent = computed(() => {
@@ -669,21 +654,21 @@ export function definePage(def) {
         try { updateTask('reimb.runAll', '一键发起四类 · ' + (job.state === 'running' ? live : '已完成，正在刷新列表')); } catch (e) { /* ignore */ }
       });
       /** 候选刷新的干跑：拉说明 + 当前计数 + 上次任务结果（中途换动作就丢弃结果） */
-      async function loadInfo(key, withIssued) {
-        const flag = withIssued != null ? withIssued : confirm.withIssued;
+      async function loadInfo(current) {
         confirm.info = null; confirm.infoError = '';
         try {
-          const d = await previewRefresh(key, flag);
-          if (confirm.key !== key) return;
+          const d = await previewRefresh(confirm.key, confirm.withIssued);
+          if (!current()) return;
           confirm.info = d;
         } catch (e) {
-          if (confirm.key === key) confirm.infoError = friendlyError(e);
+          if (current()) confirm.infoError = friendlyError(e);
         }
       }
       /** 勾/取消「同时回 OA 抓历史补足表」：说明文案与上次结果要跟着换，所以重新干跑 */
       async function toggleIssued() {
+        if (confirm.busy) return;
         confirm.withIssued = !confirm.withIssued;
-        await loadInfo(confirm.key, confirm.withIssued);
+        await loadInfo(beginPreview());
       }
       function askPreview(key, list) { dry.key = key; dry.rows = (list || []).filter(Boolean); dry.open = true; }
       const dryTitle = computed(() => (dry.key && WRITES[dry.key] ? WRITES[dry.key].label : ''));
@@ -861,13 +846,15 @@ export function definePage(def) {
         return { text: '提交成功：' + ok + ' 条', kind: 'ok' };
       }
       async function doConfirm() {
+        if (!confirm.open || confirm.busy) return;
         const w = WRITES[confirm.key] || {};
         // 建批次：金额必须逐字对上（后端也会拦，这里先拦一次避免无谓请求）
-        if (confirm.needText && String(confirm.text || '').trim() !== String(confirm.totalText || '')) {
+        if (confirm.needText && (!confirm.totalText || confirm.previewError || String(confirm.text || '').trim() !== confirm.totalText)) {
           toast(`确认金额不符：请输入本批次合计 ${confirm.totalText || '（未取到，请取消后重试）'}`, 'warn');
           return;
         }
         if (confirm.needInfo && confirm.infoError) { toast('读取刷新说明失败：' + confirm.infoError, 'danger'); return; }
+        if (confirm.needInfo && !confirm.info) { toast('请先等待刷新说明加载完成', 'warn'); return; }
         if (confirm.needPreview) {
           if (confirm.planError) { toast('预演失败：' + confirm.planError, 'danger'); return; }
           if (!confirm.planReady) { toast('没有可生成的凭证（全部被阻断，见预演原因）', 'warn'); return; }
@@ -875,6 +862,7 @@ export function definePage(def) {
         // 表单型（手工添加候选）：校验必须在 try 外——放在 try 里 return 时 finally 会把
         // confirm.open 关掉，错误提示根本来不及显示（2026-12-03 界面实测踩到）
         if (confirm.needForm) {
+          if (!confirm.formReady) { toast(confirm.formError || '请先等待候选加载完成', 'warn'); return; }
           const cand = {};
           for (const f of confirm.fields) cand[f.k] = String(f.v || '').trim();
           confirm.formValues = cand;   // doConfirm 拼 body 时用（含 fc.body 类型映射）
@@ -1015,7 +1003,7 @@ export function definePage(def) {
           // 2026-12-10：写成功后先丢掉本模块所有缓存页签的数据，再强制重取当前页签。
           //   否则切回别的页签（load 走 cache 命中）看到的还是写之前的行 —— 典型表现就是
           //   「上传完发票，回凭证页那行还写着待上传发票」，非重开一次抽屉不可。
-          cache.clear();
+          loader.clear();
           await load(true);
           // 2026-12-08：写成功后换掉抽屉里的行快照 —— 否则行级按钮的 when 用的还是旧状态，
           //   「生成凭证草稿」在已经生成过之后仍然挂着（用户反馈第 1 条）。
@@ -1058,7 +1046,7 @@ export function definePage(def) {
               || (Array.isArray(head.drafts) && head.drafts.length === 1 ? (head.drafts[0] || {}).id : null);
             if (one) openDraftPop(one);
           }
-          cache.clear();
+          loader.clear();
           await load(true);
           refreshDrawer();
           try { window.dispatchEvent(new CustomEvent('wb:write-done', { detail: { key: c.key } })); } catch (e) { /* ignore */ }
@@ -1091,7 +1079,7 @@ export function definePage(def) {
         if (app.palette || !T.active.value) return;
         if (keyAction(e) === 'close') {
           if (dry.open) { dry.open = false; return; }
-          if (confirm.open) { confirm.open = false; return; }
+          if (confirm.open) { if (!confirm.busy) confirm.open = false; return; }
           if (drawer.open) closeDrawer();
         }
       }
@@ -1135,6 +1123,8 @@ export function definePage(def) {
       onMounted(() => window.addEventListener('wb:write-draft', onWriteDraftEvent));
       onMounted(() => window.addEventListener('wb:cell-link', onCellLink));
       onBeforeUnmount(() => {
+        loader.cancel();
+        closeDrawer();
         window.removeEventListener('keydown', onKey);
         window.removeEventListener('wb:write-draft', onWriteDraftEvent);
         window.removeEventListener('wb:cell-link', onCellLink);

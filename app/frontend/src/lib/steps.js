@@ -9,7 +9,7 @@ export const STEP_KEYS = ['oa', 'ncc', 'yishui', 'writeback'];
 const VOUCHER_STEP_KEYS = ['oa', 'yishui', 'writeback'];
 
 const D = 'done', C = 'current', T = 'todo', S = 'skip';
-// 状态码 → [OA, NCC, 易税, 回写]
+// 只定位进行中的步骤。终态、跳过、是否待办统一读状态视图。
 const BY_STATUS = {
   new: [C, T, T, T],
   waiting_invoice: [C, T, T, T],
@@ -18,12 +18,23 @@ const BY_STATUS = {
   waiting_voucher: [D, C, D, T],
   waiting_ncc_entry: [D, C, D, T],
   waiting_writeback: [D, D, D, C],
-  closed: [D, D, D, D],
-  not_applicable: [S, S, S, S],
-  no_action: [S, S, S, S],
 };
 
 const build = arr => STEP_KEYS.map((key, i) => ({ key, state: arr[i] }));
+
+/** 单据行优先用同一响应中的 statusView。旧接口及分面计数只有状态码，回退到 labels.status。 */
+export function statusOfRow(row, statusMeta = {}) {
+  const code = row?.status || row?.processing_status || row?.processingStatus;
+  const meta = code && Object.hasOwn(statusMeta || {}, code) ? statusMeta[code] : null;
+  const view = row?.statusView;
+  const known = view?.known ?? !!meta;
+  const terminal = known && (view?.terminal ?? isTerminalStatus(code, statusMeta));
+  return {
+    code, known, terminal, group: known ? meta?.group : null,
+    exempt: terminal && (view?.exempt ?? !!meta?.exempt),
+    todo: known && !terminal && (view?.todo ?? !!meta?.todo),
+  };
+}
 
 /**
  * @param {object} row 列表行（OA 单据含 status；凭证行含 chain）
@@ -45,10 +56,10 @@ export function stepsOfRow(row, statusMeta = {}) {
     if (first >= 0) out[first] = C;
     return VOUCHER_STEP_KEYS.map((key, i) => ({ key, state: out[i] }));
   }
-  const code = row.status || row.processing_status || row.processingStatus || null;
-  if (code && BY_STATUS[code]) return build(BY_STATUS[code]);
-  const meta = code && statusMeta[code];
-  if (code === 'exception' || (meta && meta.group === 'exception')) return build(['blocked', T, T, T]);
+  const { code, terminal, exempt, group } = statusOfRow(row, statusMeta);
+  if (terminal) return build(STEP_KEYS.map(() => exempt ? S : D));
+  if (group === 'exception') return build(['blocked', T, T, T]);
+  if (row.statusView?.known !== false && code && Object.hasOwn(BY_STATUS, code)) return build(BY_STATUS[code]);
   return build(['unknown', 'unknown', 'unknown', 'unknown']);
 }
 
@@ -60,10 +71,10 @@ export function needsAction(steps) {
 /** 已终结状态：status.json#states 中 group=done 的（已闭环 / 无需处理）。
  *  2026-12-23 收口：状态码清单只来自 /api/meta/labels#status，前端不再写死。 */
 export function doneStatuses(statusMeta = {}) {
-  return Object.keys(statusMeta || {}).filter(k => statusMeta[k] && statusMeta[k].group === 'done');
+  return Object.keys(statusMeta || {}).filter(k => isTerminalStatus(k, statusMeta));
 }
 export function isTerminalStatus(code, statusMeta = {}) {
-  return !!code && doneStatuses(statusMeta).includes(code);
+  return !!code && Object.hasOwn(statusMeta || {}, code) && statusMeta[code]?.group === 'done';
 }
 
 /**
@@ -75,11 +86,11 @@ export function isTerminalStatus(code, statusMeta = {}) {
  * @returns {'blocked'|'wait'|null}
  */
 export function needOfRow(row, statusMeta = {}, hasBlockingFlag = () => false) {
-  const code = row && (row.status || row.processing_status || row.processingStatus);
-  if (isTerminalStatus(code, statusMeta)) return null;
-  const s = stepsOfRow(row, statusMeta);
-  if (s.some(x => x.state === 'blocked') || hasBlockingFlag(row)) return 'blocked';
-  return needsAction(s) ? 'wait' : null;
+  const status = statusOfRow(row, statusMeta);
+  if (status.terminal) return null;
+  if ((!row?.chain && status.group === 'exception') || hasBlockingFlag(row)) return 'blocked';
+  if (!row?.chain && status.known) return status.todo ? 'wait' : null;
+  return needsAction(stepsOfRow(row, statusMeta)) ? 'wait' : null;
 }
 
 

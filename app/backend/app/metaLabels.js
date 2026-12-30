@@ -7,6 +7,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { createStatusReader } = require('../domain/rules/status');
 
 /** P4 二次修订（11-26 11:45）：界面字段名 / 代码值中文字典（config/ui-field-names.json）+ 账簿名，前端据此把接口字段名、代码值显示成中文 */
 function loadFieldNames(cfg) {
@@ -29,6 +30,7 @@ const mapObj = (o, f) => Object.fromEntries(Object.entries(o || {}).filter(([k])
 function buildLabels(cfg) {
   const R = cfg.rules;
   const st = need(R.status && R.status.states, 'status.json#states');
+  const reader = createStatusReader(R);
   const acts = need(R.status.actions, 'status.json#actions');
   const exc = need(R.exceptions && R.exceptions.types, 'exceptions.json#types');
   const ys = need(R.yishuiStatus && R.yishuiStatus.codes, 'yishui-status.json#codes');
@@ -52,7 +54,10 @@ function buildLabels(cfg) {
   return {
     version: 'labels-p4-1',
     oaPrint: { docTypes: printDocTypes },
-    status: mapObj(st, v => ({ label: v.label, severity: v.severity || 'muted', group: v.group || null, todo: !!v.todo, next: v.next || null })),
+    status: mapObj(st, (v, code) => {
+      const { todo, exempt } = reader.viewOf(code);
+      return { label: v.label, severity: v.severity || 'muted', group: v.group || null, todo, exempt, next: v.next || null };
+    }),
     actions: mapObj(acts, v => ({ label: v.label, role: v.role || null })),
     exceptionType: mapObj(exc, v => ({ label: v.label, action: v.action || null, owner: v.owner || null })),
     yishui: mapObj(ys, v => ({ label: v.label, stage: v.stage || null })),

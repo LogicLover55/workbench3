@@ -1,10 +1,11 @@
 'use strict';
 // 只读诊断：T0 转人工的两类（缺 proId 9015 / 多候选 94）在 2.1 数据里能否自动定位
 const { DatabaseSync } = require('node:sqlite');
-const db = new DatabaseSync('db/test.db', { readOnly: true });
+const cfg = require('../backend/app/config').load();
+const inScope = require('../backend/domain/rules/invoiceMatch').proIdWhitelist(cfg.rules, cfg);
+const db = new DatabaseSync(require('node:path').join(__dirname, '..', 'db', 'test.db'), { readOnly: true });
 const q = (s, ...a) => db.prepare(s).all(...a);
 const one = (s, ...a) => db.prepare(s).get(...a);
-const inScope = new Set(['9001', '9004', '9002', '9003']);
 
 const cols = t => q(`pragma table_info(${t})`).map(c => c.name);
 console.log('invoice cols:', cols('invoice').join(','));

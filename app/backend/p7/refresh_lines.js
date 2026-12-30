@@ -140,7 +140,9 @@ async function refreshVoucherLinesByParams({ body }) {
   const book = String(b.book || '').trim();
   const period = String(b.period || '').trim();
   const no = String(b.no == null ? '' : b.no).trim();
-  if (!/^[a-z]{2,20}$/i.test(book)) throw err('PARAM_INVALID', 'book 应为账簿字母 key（如 proj_a）');
+  if (!require('../domain/rules/bookScope').scopeBooks(cfg().books).includes(book)) {
+    throw err('PARAM_INVALID', 'book 应为范围内已登记的账簿 key');
+  }
   if (!/^\d{1,2}$/.test(period)) throw err('PARAM_INVALID', 'period 应为 1-2 位数字');
   if (!/^\d{1,6}$/.test(no)) throw err('PARAM_INVALID', 'no 应为 1-6 位凭证号数字');
   const out = await doRefresh({ book, period, no: Number(no), year: b.year, apply: b.apply === true });

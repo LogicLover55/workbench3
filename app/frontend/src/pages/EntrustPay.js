@@ -17,6 +17,7 @@
 import { reactive, computed, onMounted, onBeforeUnmount, watch } from '../vue.js';
 import { api } from '../api/endpoints.js';
 import { app, toast, notify } from '../stores/app.js';
+import BatchConfirm from '../components/BatchConfirm.js';
 
 const toCents = (s) => {
   const n = Number(String(s == null ? '' : s).replace(/,/g, ''));
@@ -27,6 +28,7 @@ const money = (c) => (c == null ? '--' : (c / 100).toFixed(2).replace(/\B(?=(\d{
 
 export default {
   name: 'EntrustPay',
+  components: { BatchConfirm },
   setup() {
     const st = reactive({
       loading: false, error: '', fetchedAt: '', book: '', docs: [], unmatched: [], otherProjectDocs: 0,
@@ -136,7 +138,7 @@ export default {
     }
 
     async function submit() {
-      if (st.busy) return;
+      if (!st.confirmOpen || st.busy || !selected.value.length) return;
       st.busy = true;
       try {
         const items = selected.value.map(r => ({
@@ -349,25 +351,16 @@ export default {
       </div>
     </div>
 
-    <div v-if="st.confirmOpen" class="wb-ep-mask" @click.self="st.confirmOpen = false">
-      <div class="wb-ep-modal" role="alertdialog" aria-modal="true" aria-label="确认发起" data-size="narrow">
-        <div class="wb-ep-modal__head"><span class="wb-ep-modal__title">确认发起</span></div>
-        <div class="wb-ep-modal__body">
-          <p>将生成 <b>{{ selected.length }}</b> 张「NC-普通委托付款申请」OA 草稿，合计 <b class="wb-ep-total">¥{{ money(totalCents) }}</b>。</p>
-          <p class="wb-ep-warn">只暂存到草稿箱，不提交审批。</p>
-          <ul class="wb-ep-list">
-            <li v-for="r in selected" :key="'c' + keyOf(r)">
-              {{ r.payeeName }} · {{ r.subjectCode }} · ¥{{ money(toCents(edit.amount[keyOf(r)])) }}<span v-if="r.isAdjust" class="wb-ep-tag">调整</span>
-            </li>
-          </ul>
-        </div>
-        <div class="wb-ep-modal__foot">
-          <span class="wb-ep-modal__grow"></span>
-          <button type="button" class="wb-btn" @click="st.confirmOpen = false">取消</button>
-          <button type="button" class="wb-btn" data-variant="primary" :disabled="st.busy" @click="submit">{{ st.busy ? '执行中…' : '确认发起' }}</button>
-        </div>
-      </div>
-    </div>
+    <BatchConfirm v-if="st.confirmOpen" title="确认发起" action-label="确认发起" :busy="st.busy"
+      :disabled="!selected.length" @cancel="st.confirmOpen = false" @confirm="submit">
+      <p>将生成 <b>{{ selected.length }}</b> 张「NC-普通委托付款申请」OA 草稿，合计 <b class="wb-ep-total">¥{{ money(totalCents) }}</b>。</p>
+      <p class="wb-ep-warn">只暂存到草稿箱，不提交审批。</p>
+      <ul class="wb-ep-list">
+        <li v-for="r in selected" :key="'c' + keyOf(r)">
+          {{ r.payeeName }} · {{ r.subjectCode }} · ¥{{ money(toCents(edit.amount[keyOf(r)])) }}<span v-if="r.isAdjust" class="wb-ep-tag">调整</span>
+        </li>
+      </ul>
+    </BatchConfirm>
   </section>
 </div>`,
 };

@@ -31,7 +31,7 @@ export default {
     const undoText = computed(() => props.undo || '本地操作可在操作记录查看改前值；外部写入不会自动撤销');
     return { ro, hint, impactText, undoText };
   },
-  template: `<div v-if="open" class="wb-confirm" role="alertdialog" aria-modal="true" :aria-label="title" @keydown.esc="$emit('cancel')">
+  template: `<div v-if="open" class="wb-confirm" role="alertdialog" aria-modal="true" :aria-label="title" @keydown.esc.stop.prevent="!busy && $emit('cancel')">
     <div class="wb-confirm__box">
       <h3 class="wb-confirm__title">{{ title }}</h3>
       <p class="wb-confirm__impact"><b>会影响：</b>{{ impactText }}</p>
@@ -45,7 +45,7 @@ export default {
       <!-- 2026-12-03：调用方自定义补充区（如「立即同步」的数据源勾选），无内容时不占位 -->
       <slot name="extra" />
       <div class="wb-confirm__actions">
-        <button type="button" class="wb-btn" @click="$emit('cancel')">取消</button>
+        <button type="button" class="wb-btn" :disabled="busy" @click="$emit('cancel')">取消</button>
         <WriteButton :label="actionLabel" primary :busy="busy" :previewable="false" @click="$emit('confirm')" />
       </div>
     </div>

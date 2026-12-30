@@ -35,11 +35,10 @@ function load() {
   return { app: _cache.app, books: cfg.books, sources: _cache.sources, rules: cfg.rules };
 }
 
-function scopeBooks(books) { return (books.books || []).filter(b => b.inScope).map(b => b.key); }
+const { scopeBooks, defaultBook: selectBook } = require('../../domain/rules/bookScope');
 function booksConfig() { return rt().cfg.books; }
 function booksInScope() { return scopeBooks(booksConfig()); }
-/** 2026-12-20 阶段 7：默认账簿 = 松岭（若在范围内）否则范围内第一本；新建账套不再硬编码 */
-function defaultBook() { const s = booksInScope(); return s.includes('proj_a') ? 'proj_a' : (s[0] || null); }
+function defaultBook() { return selectBook(booksConfig()); }
 function bookOf(key) { return (booksConfig().books || []).find(b => b.key === key) || null; }
 function bookOfProject(project) {
   const s = String(project || '').trim();

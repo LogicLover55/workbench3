@@ -1,9 +1,10 @@
 'use strict';
 // 只读诊断：按票号形态分类统计命中情况（白名单 proId、去重取最新）
 const { DatabaseSync } = require('node:sqlite');
-const db = new DatabaseSync('db/test.db', { readOnly: true });
+const cfg = require('../backend/app/config').load();
+const W = require('../backend/domain/rules/invoiceMatch').proIdWhitelist(cfg.rules, cfg);
+const db = new DatabaseSync(require('node:path').join(__dirname, '..', 'db', 'test.db'), { readOnly: true });
 const q = (s, ...a) => db.prepare(s).all(...a);
-const W = new Set(require('../config/books.json').books.map(b => String(b.yishui.proId)));
 const t0 = q(`select id, invoice_no, total_cents from invoice where invoice_type='T0'`);
 const cls = s => (s === '0' ? 'zero' : /^[0-9A-Za-z()（）\-_]+$/.test(s) ? 'ticket' : 'text');
 const st = {};

@@ -5,6 +5,7 @@ import { stepsOfRow, stepsOfTransferRow, needOfRow } from '../lib/steps.js';
 import { app, flagsOf, label } from '../stores/app.js';
 
 const g = keys => r => pick(r, ...keys);
+export const rowNeed = row => needOfRow(row, app.labels?.status, r => flagsOf(r).some(f => label('flag', f).blocking));
 
 export const col = {
   text: (key, lbl, keys, o = {}) => ({ key, label: lbl, get: g(keys || [key]), fields: keys || [key], ...o }),
@@ -33,24 +34,12 @@ export const col = {
     key: '_need', label: '处理', type: 'need',
     // 2026-12-23：统一走 needOfRow —— 已终结（已闭环/无需处理）不再显示「需处理」，
     //   避免残留阻断标记（如历史 oa_amount_unsourced）与状态列「无需处理」自相矛盾。
-    get: r => needOfRow(r, (app.labels && app.labels.status) || {}, x => flagsOf(x).some(f => label('flag', f).blocking)),
-    sortValue: r => { const v = needOfRow(r, (app.labels && app.labels.status) || {}, x => flagsOf(x).some(f => label('flag', f).blocking)); return v === 'blocked' ? 2 : (v === 'wait' ? 1 : 0); },
+    get: rowNeed,
+    sortValue: r => { const v = rowNeed(r); return v === 'blocked' ? 2 : (v === 'wait' ? 1 : 0); },
     ...o,
   }),
 };
 
-/** 状态 KPI：label 取字典，按状态码筛选 */
-export function statusKpis(counts, map, field = 'status') {
-  return map.map(([countKey, code]) => ({
-    key: code, label: label('status', code).label, value: Number((counts || {})[countKey]) || 0,
-    tone: label('status', code).tone, filter: r => (r[field] || r.processing_status) === code,
-  }));
-}
-
-export const SUMMARY_MAP = [
-  ['waitingInvoice', 'waiting_invoice'], ['waitingCollection', 'waiting_collection'], ['waitingDeduction', 'waiting_deduction'],
-  ['waitingVoucher', 'waiting_voucher'], ['waitingNccEntry', 'waiting_ncc_entry'], ['waitingWriteback', 'waiting_writeback'],
-];
 
 export const docTitle = r => [pick(r, 'title'), pick(r, 'docNo', 'doc_no')].filter(Boolean).join(' · ');
 

@@ -12,11 +12,9 @@
  *       且挂在一张 business_scope='in_scope' 的 OA 单据上（范围外单据的票不碰）
  *
  * 每张票的处理：
- *   ① 只读查易税（listinfo，按票号）拿 ysInvoiceId 与当前 operateStatus
- *      —— 查不到 = 票还没进易税池（附件还没 OCR 完/没上传），跳过，不猜 ID
- *   ② 已经采集过（proId 非空且 op ∈ 05/10/15/20）→ 只回写本地 collection_status，不重复采集
- *   ③ 项目归属只由「OA 单据的 project 字段」决定，再经 books.json 白名单取 proId/deptId；
- *      白名单里没有该项目 → 跳过并记原因。**绝不按票面销方或标题猜项目**（串项是历史事故）
+ *   ① 核对本地唯一票面、OA 项目、上传指定项目和 books.json 白名单，归属不明则跳过并记原因
+ *   ② 只读查易税（listinfo / goodsList，按票号），核对目标项目和源行，查不到或有歧义则跳过
+ *   ③ 目标项目已经采集过 → 只回写本地 collection_status，不重复采集
  *   ④ 经网关 yishui:collect 提交（写前回读、写后回读、节流都在网关里）
  *
  * 回写：verified 后置 invoice.collection_status='collected'、yishui_id=ysInvoiceId。
@@ -42,78 +40,103 @@ function bookMap(c) {
   return m;
 }
 
+// 两个入口共用同一组身份检查。先看全部关联，避免先筛业务范围掩盖同票跨项目。
+// 同号检查覆盖本轮 LIMIT 以外、未关联或已采集的其他票面。
+const CANDIDATE_SELECT = `SELECT i.id, i.invoice_no AS invNo, i.invoice_type AS invType,
+      i.collection_status AS collectionStatus, i.tax_cents AS taxCents, i.total_cents AS totalCents,
+      CASE WHEN COUNT(DISTINCT IFNULL(d.project, '')) = 1 THEN MIN(d.project) END AS project,
+      MIN(d.doc_no) AS docNo, COUNT(r.invoice_id) AS linkCount,
+      MAX(d.business_scope = ?) AS hasInScope,
+      EXISTS (SELECT 1 FROM invoice other WHERE other.invoice_no = i.invoice_no AND other.id <> i.id) AS duplicateNo
+    FROM invoice i
+    LEFT JOIN oa_invoice_relation r ON r.invoice_id = i.id
+    LEFT JOIN oa_document d ON d.id = r.oa_id`;
+
 /**
  * 直通候选：只处理指定票号（上传链专用）。
  *
  * 与 candidates() 的区别：不要求「挂着 in_scope 单据」——上传那一刻票可能刚建、
  * 单据关系甚至还没确认，用 OA 关联当入口会把刚上传的票全筛掉。
- * 项目归属由调用方给定（单据 project / 凭证 book → books.json#yishui.proId），这里只取票面。
+ * 项目归属由调用方给定（单据 project / 凭证 book → books.json#yishui.proId），已有 OA 关联时须一致。
  */
-function byNos(db, invNos) {
+function byNos(db, invNos, scope) {
   const nos = [...new Set((invNos || []).map(String).filter(Boolean))];
   if (!nos.length) return [];
   const ph = nos.map(() => '?').join(',');
-  return db.prepare(`SELECT i.id, i.invoice_no AS invNo, i.invoice_type AS invType,
-      i.collection_status AS collectionStatus, i.tax_cents AS taxCents, i.total_cents AS totalCents,
-      NULL AS project, NULL AS docNo
-    FROM invoice i WHERE i.invoice_no IN (${ph})`).all(...nos);
+  return db.prepare(`${CANDIDATE_SELECT} WHERE i.invoice_no IN (${ph}) GROUP BY i.id`).all(scope, ...nos);
 }
 
 /** books.json#yishui.proId → { proId, deptId, proName }（给直通模式补 deptId，不猜项目） */
 function bmByProId(books, proId) {
-  const pid = String(proId);
-  for (const [, v] of books) if (v.proId === pid) return v;
-  return { proId: pid, deptId: null, proName: null };
+  if (!proId) return null;
+  const matches = [...books.values()].filter(v => v.proId === String(proId));
+  return matches.length === 1 ? matches[0] : null;
 }
 
 /** 候选票（按 id 升序，先处理老的） */
-function candidates(db, limit) {
-  return db.prepare(`SELECT i.id, i.invoice_no AS invNo, i.invoice_type AS invType, i.collection_status AS collectionStatus,
-      i.tax_cents AS taxCents, i.total_cents AS totalCents, d.project AS project, d.doc_no AS docNo
-    FROM invoice i
-    JOIN oa_invoice_relation r ON r.invoice_id = i.id
-    JOIN oa_document d ON d.id = r.oa_id AND d.business_scope = 'in_scope'
+function candidates(db, limit, scope = cfg().rules.status.inScopeCode) {
+  return db.prepare(`${CANDIDATE_SELECT}
    WHERE IFNULL(i.collection_status,'') <> 'collected'
    GROUP BY i.id
+   HAVING hasInScope
    ORDER BY i.id
-   LIMIT ?`).all(limit);
+   LIMIT ?`).all(scope, limit);
 }
 
-/** 只读查易税：这张票在池里吗？在哪个项目？什么状态？ */
-async function probe(invNo) {
-  const { rowsByInvoiceNo, lookupByInvoiceNo } = require('../gateway/adapters/yishui_real');
-  const rows = await rowsByInvoiceNo(invNo);
-  if (rows.length) {
-    // 同票可能多行（不同项目），优先取还没采集的那行（proId 为空或 01）
-    const uncollected = rows.find(r => !COLLECTED.includes(String(r.operateStatus)));
-    return uncollected || rows[0];
+function resolveProject(cand, books, direct, opt) {
+  if (cand.id == null) return { reason: '本地没有对应票面，请核对上传结果后重试' };
+  if (!String(cand.invNo ?? '').trim()) return { reason: '本地票号为空，请核对票面' };
+  if (cand.duplicateNo) return { reason: '本地同号存在多张票面，请核对票种和项目' };
+  if (cand.linkCount && !cand.hasInScope) return { reason: '关联单据不在业务范围内，请核对项目' };
+  if (cand.linkCount && !cand.project) return { reason: '关联单据的项目缺失或不一致，请核对' };
+  const linked = books.get(String(cand.project || ''));
+  const bm = bmByProId(books, direct ? opt.proId : linked?.proId);
+  if (!bm) return { reason: '目标项目缺失或无法在易税白名单（books.json）中唯一匹配' };
+  if (cand.project && linked !== bm) return { reason: '关联单据项目与上传目标不符，请核对' };
+  if (direct && opt.deptId != null && String(opt.deptId) !== bm.deptId) {
+    return { reason: '上传部门与目标项目的白名单配置不符，请核对' };
   }
-  // 兜底（2026-12-08 实测）：rowsByInvoiceNo 查的是 invoice4submit（待提交池），
-  // 刚上传保存、还没采集的票根本不在那个池里 → 不兜底就永远 not-in-pool、采集链空转。
-  // goodsList（易税发票库）能查到它的 invoiceId 与 operateStatus，正是 collect 要的 Ids。
-  const lk = await lookupByInvoiceNo(invNo);
-  const g = (lk && lk.rows && lk.rows.length) ? lk.rows[0] : null;
-  if (!g) return null;
-  const c = v => (v == null || v === '' ? null : Math.round(Number(v) * 100));
-  const pid = Number(g.invoiceProjectId);
-  return {
-    ysInvoiceId: g.invoiceId != null ? String(g.invoiceId) : null,
-    invNo: String(g.invoiceNumber || invNo),
-    proId: Number.isFinite(pid) && pid > 0 ? String(pid) : null,   // -1 = 易税侧未归项目
-    proName: null,
-    keepNo: null,
-    operateStatus: g.operateStatus == null ? null : String(g.operateStatus),
-    bookPeriod: null, bookNo: null, costType: null, costTypeName: null,
-    deductionCents: c(g.deductible),
-    totalCents: c(g.totalAmountTax),
-    taxCents: c(g.totalTax),
-    noTaxCents: c(g.totalAmount),
-    billingDate: g.billingDate || null,
-    seller: g.salesTaxName || null,
-    invType: g.invoiceType == null ? null : String(g.invoiceType),
-    acceptor: null, acceptDate: null,
-    source: 'goodsList',
-  };
+  return { bm };
+}
+
+/** listinfo 与 goodsList 都可能一票多行。只接受目标项目唯一源行，或唯一尚未归项目的已保存行。 */
+async function probe(invNo, proId, codes) {
+  const { rowsByInvoiceNo, lookupByInvoiceNo } = require('../gateway/adapters/yishui_real');
+  let rows = await rowsByInvoiceNo(invNo);
+  if (!rows.length) {
+    // 刚保存的票可能尚未进入待提交池。发票库没有精确命中时可能返回模糊匹配行。
+    const lookup = await lookupByInvoiceNo(invNo);
+    rows = (lookup?.rows || []).map(g => ({
+      invNo: g.invoiceNumber, ysInvoiceId: g.invoiceId, operateStatus: g.operateStatus,
+      proId: g.proId, invoiceProjectId: g.invoiceProjectId,
+    }));
+  }
+  if (!rows.length) return null;
+  const byId = new Map();
+  for (const row of rows) {
+    if (String(row.invNo ?? '') !== String(invNo)) continue;
+    const id = String(row.ysInvoiceId ?? '').trim();
+    const pid = String(row.proId ?? row.invoiceProjectId ?? '').trim();
+    if (row.invoiceProjectId != null && String(row.invoiceProjectId).trim() !== pid) {
+      return { reason: '易税项目字段互相冲突，需核对' };
+    }
+    const item = { ysInvoiceId: id, proId: pid === '-1' ? '' : pid, operateStatus: String(row.operateStatus ?? '') };
+    const prev = byId.get(id);
+    if (prev && (prev.proId !== item.proId || prev.operateStatus !== item.operateStatus)) {
+      return { reason: '易税同一源行的项目或状态冲突，需核对' };
+    }
+    byId.set(id, item);
+  }
+  if (!byId.size) return { reason: '易税未返回票号完全一致的记录，需核对' };
+  const exact = [...byId.values()];
+  const target = exact.filter(r => r.proId === String(proId));
+  const candidates = target.length ? target : exact;
+  if (candidates.length !== 1) return { reason: '易税同号存在多个候选源行，需核对' };
+  const row = candidates[0];
+  const saved = codes?.[row.operateStatus]?.stage === 'saved';
+  if (!target.length && (row.proId || !saved)) return { reason: '易税票据归属与目标项目不符或无法确认，需核对' };
+  if (!saved && !COLLECTED.includes(row.operateStatus)) return { reason: '易税票据状态不支持自动采集，需核对' };
+  return row;
 }
 
 async function run(opt = {}) {
@@ -125,19 +148,20 @@ async function run(opt = {}) {
   if (conf.autoCollectOnSync === false) { out.note = '规则已关闭（status.json#deduction.autoCollectOnSync=false）'; return out; }
 
   const books = bookMap(c);
+  const scope = c.rules.status.inScopeCode;
   const direct = Array.isArray(opt.invNos) && opt.invNos.length > 0;
   const dB = dbm.open(c);
   let cands;
   try {
     if (direct) {
-      cands = byNos(dB, opt.invNos);
-      // 本地还没有发票行（理论上上传刚 upsert 过，兜底）：照样按票号去做，回写按 invoice_no 命中
+      cands = byNos(dB, opt.invNos, scope);
+      // 缺票面也须逐票报告，不能仅凭票号提交或回写。
       const found = new Set(cands.map(x => String(x.invNo)));
       for (const n of [...new Set(opt.invNos.map(String))]) {
         if (!found.has(n)) cands.push({ id: null, invNo: n, invType: null, project: null, docNo: null });
       }
     } else {
-      cands = candidates(dB, limit);
+      cands = candidates(dB, limit, scope);
     }
   } finally { try { dB.close(); } catch (e) { /* ignore */ } }
   out.candidates = cands.length;
@@ -150,18 +174,19 @@ async function run(opt = {}) {
   }
 
   for (const cand of cands) {
-    // 上传链（direct）：项目归属由调用方按「单据 project / 凭证 book」给定，不按票面猜；
-    // 没给定就跳过并记原因——串项是历史事故，宁可少采不可错采。
-    let bm = direct && opt.proId
-      ? bmByProId(books, opt.proId)
-      : books.get(String(cand.project || ''));
-    if (!bm) { out.skipped++; out.items.push({ invNo: cand.invNo, result: 'skipped', reason: `项目 ${cand.project || opt.proId || '空'} 不在易税白名单（books.json），不猜` }); continue; }
+    const skip = reason => {
+      out.skipped++;
+      out.items.push({ invNo: cand.invNo, result: 'skipped', reason });
+    };
+    const { bm, reason } = resolveProject(cand, books, direct, opt);
+    if (reason) { skip(reason); continue; }
 
     let row;
-    try { row = await probe(cand.invNo); } catch (e) {
+    try { row = await probe(cand.invNo, bm.proId, c.rules?.yishuiStatus?.codes); } catch (e) {
       out.failed++; out.items.push({ invNo: cand.invNo, result: 'probe-failed', reason: String(e.message).slice(0, 160) }); continue;
     }
     if (!row) { out.skipped++; out.items.push({ invNo: cand.invNo, result: 'not-in-pool', reason: '易税查不到这张票（还没入池/OCR 未完成），下轮再试' }); continue; }
+    if (row.reason) { skip(row.reason); continue; }
     if (!row.ysInvoiceId) { out.skipped++; out.items.push({ invNo: cand.invNo, result: 'no-ys-id', reason: '易税返回缺票据 ID，不猜' }); continue; }
 
     // 已采集：只补齐本地标记
@@ -180,6 +205,7 @@ async function run(opt = {}) {
       continue;
     }
 
+    if (!bm.deptId) { skip('目标项目缺少易税部门配置，请核对 books.json'); continue; }
     if (opt.dryRun) { out.skipped++; out.items.push({ invNo: cand.invNo, result: 'would-collect', proId: bm.proId }); continue; }
 
     out.tried++;
@@ -199,7 +225,8 @@ async function run(opt = {}) {
       continue;
     }
     const st = r && r.status;
-    if (st === 'verified' || st === 'noop' || (r && r.idempotent)) {
+    // 幂等命中也可能是在途或结果未知。只有网关明确确认成功才回写。
+    if (st === 'verified' || st === 'noop') {
       writeBack(cand, row.ysInvoiceId, opt.operator || 'sync');
       out.verified++;
       out.items.push({ invNo: cand.invNo, result: 'collected', proId: bm.proId, proName: bm.proName, outboxId: r.outboxId || null });
@@ -212,7 +239,7 @@ async function run(opt = {}) {
   out.items = out.items.slice(0, 50);
   out.note = out.note || (out.tried
     ? `本轮采集 ${out.tried} 张：成功 ${out.verified} 张，跳过 ${out.skipped} 张，失败 ${out.failed} 张`
-    : `未提交（跳过 ${out.skipped} 张：已在池/已采集/项目不在白名单）`);
+    : `未提交（跳过 ${out.skipped} 张，失败 ${out.failed} 张），请查看逐票结果`);
 
   // 审计只在真正向易税提交过（tried > 0）时写：dry-run 与「无候选/网关不可用」不算一轮动作，
   // 不该在库里留痕——否则每轮同步都会写一条 object_id=0 的空审计，把真正的动作埋掉。
@@ -231,14 +258,9 @@ async function run(opt = {}) {
 function writeBack(cand, ysInvoiceId, operator) {
   return withWriteTx(db => {
     const ts = now();
-    if (cand.id != null) {
-      db.prepare(`UPDATE invoice SET collection_status='collected', yishui_id=?, updated_at=?
-        WHERE id=? AND IFNULL(collection_status,'')<>'collected'`).run(String(ysInvoiceId), ts, cand.id);
-      return;
-    }
-    // 直通兜底：只拿到票号（本地发票行还没建）时按票号回写
     db.prepare(`UPDATE invoice SET collection_status='collected', yishui_id=?, updated_at=?
-      WHERE invoice_no=? AND IFNULL(collection_status,'')<>'collected'`).run(String(ysInvoiceId), ts, String(cand.invNo));
+      WHERE id=? AND invoice_no=? AND IFNULL(collection_status,'')<>'collected'`)
+      .run(String(ysInvoiceId), ts, cand.id, String(cand.invNo));
   });
 }
 

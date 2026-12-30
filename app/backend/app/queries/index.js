@@ -37,7 +37,7 @@ const N = require('../../domain/rules');
 
 const err = (code, message, extra) => Object.assign(new Error(message), { code }, extra || {});
 const cfg21 = () => CFG;
-const defBook = () => { const s = cfg21().booksInScope(); return s.includes('proj_a') ? 'proj_a' : s[0]; };
+const defBook = () => cfg21().defaultBook();
 const inScopeBook = (b) => cfg21().assertInScope(b || defBook());
 const posId = (v, name) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) throw err('PARAM_INVALID', `${name} 非法`); return n; };
 const READONLY_NOTE = '此查询只返回本地已有数据，不连接 NCC / 易税 / OA' ;

@@ -20,7 +20,8 @@ const dbm = require('../repo/db');
 
 function err(code, message) { return Object.assign(new Error(message), { code }); }
 
-function booksInScope(cfg) { return (cfg.books.books || []).filter(b => b.inScope).map(b => b.key); }
+const { scopeBooks, defaultBook } = require('../domain/rules/bookScope');
+function booksInScope(cfg) { return scopeBooks(cfg.books); }
 
 function bookLabel(cfg, key) {
   const b = (cfg.books.books || []).find(x => x.key === key);
@@ -32,11 +33,6 @@ function assertInScope(cfg, book) {
   if (scope.includes(book)) return book;
   throw err('PARAM_INVALID',
     `\u8d26\u7c3f\u300c${bookLabel(cfg, book)}\u300d\u4e0d\u5728\u672c\u6b21\u8303\u56f4\u5185\uff08\u5f53\u524d\u7eb3\u5165\uff1a${scope.map(k => bookLabel(cfg, k)).join('\u3001')}\uff09`);
-}
-
-function defBook(cfg) {
-  const s = booksInScope(cfg);
-  return s.includes('proj_a') ? 'proj_a' : s[0];
 }
 
 const pad = n => String(n).padStart(2, '0');
@@ -60,7 +56,7 @@ function getWriteDb(cfg) {
  */
 function setState({ body, cfg, db }) {
   const b = body || {};
-  const book = b.book || defBook(cfg);
+  const book = b.book || defaultBook(cfg.books);
   assertInScope(cfg, book);
 
   const period = b.period;

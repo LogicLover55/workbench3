@@ -156,6 +156,7 @@
       "note": "deductionService 产生：本地有票但按票号在易税池里查不到"
     },
     "oa_voucher_over_alloc": {
+      "alertAfterClosure": true,
       "label": "单据累计占用超过单据金额",
       "action": "核对凭证挂单关系：作废重复凭证或解除多余单据占用",
       "owner": "finance",

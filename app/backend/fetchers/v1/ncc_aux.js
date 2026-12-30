@@ -62,6 +62,7 @@ function payload(bpk, pks, auxType, auxCode, year, month, asOf) {
 const rowsOf = (r) => ((r.data && r.data.data) || []).reduce((a, b) => a.concat(b.pagedata || []), []);
 
 async function pull(book, asOf) {
+  const subjects = require("../../app/config").load().rules.financeBoard;
   const bf = path.join(D, `balance_${book}.json`);
   if (!fs.existsSync(bf)) throw new Error(`缺余额表 ${path.basename(bf)}，请先拉科目余额表`);
   const bal = JSON.parse(fs.readFileSync(bf, "utf-8"));
@@ -82,10 +83,10 @@ async function pull(book, asOf) {
 
   const out = { book, label: bal.label, asOf, year, month, pulledAt: nowLocal(), staff: [], ap: [], apCredit: 0, errors: [] };
 
-  // 职工借款 122111 ← 人员档案
+  // 职工借款 ← 人员档案
   try {
-    const pks = [pkOf("122111")].filter(Boolean);
-    if (!pks.length) throw new Error("未找到 122111 科目 PK");
+    const pks = [pkOf(subjects.staffLoan)].filter(Boolean);
+    if (!pks.length) throw new Error("未找到 " + subjects.staffLoan + " 科目 PK");
     const r = await client.post("/nccloud/gl/accountrep/assbalancequery.do",
       JSON.stringify(payload(bpk, pks, "人员档案", "ID0016", year, month, asOf)),
       { busiaction: "辅助余额表-查询", appcode: "20023055", tabid: "" });
@@ -104,10 +105,10 @@ async function pull(book, asOf) {
       .sort((a, b) => Math.abs(b.end) - Math.abs(a.end));
   } catch (e) { out.errors.push("职工借款辅助余额: " + e.message); }
 
-  // 应付账款 2202 明细 ← 客商
+  // 应付账款明细 ← 客商
   try {
-    const pks = ["220202", "220203", "220205", "220299"].map(pkOf).filter(Boolean);
-    if (!pks.length) throw new Error("未找到 2202 明细科目 PK");
+    const pks = subjects.apDetailCodes.map(pkOf).filter(Boolean);
+    if (!pks.length) throw new Error("未找到 " + subjects.apMain + " 明细科目 PK");
     const r = await client.post("/nccloud/gl/accountrep/assbalancequery.do",
       JSON.stringify(payload(bpk, pks, "客商", "ID0017", year, month, asOf)),
       { busiaction: "辅助余额表-查询", appcode: "20023055", tabid: "" });
@@ -149,7 +150,8 @@ async function pull(book, asOf) {
 }
 
 if (require.main === module) {
-  const book = process.argv[2] || "proj_a";
+  const book = process.argv[2] || require("../../domain/rules/bookScope").defaultBook(require("../../app/config").load().books);
+  if (!book) throw new Error("未配置可用账簿");
   const asOf = process.argv[3] || new Date().toISOString().slice(0, 10);
   pull(book, asOf).then((r) => {
     console.log(`✅ ${r.label || book} 辅助余额 @${r.asOf}`);

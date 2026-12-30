@@ -18,14 +18,12 @@ const oaTimeline = require('./oaTimeline');
 
 const meta = () => rt().R.status.states || {};
 const actions = () => rt().R.status.actions || {};
-/** 已终结（group=done）/ 免票免流程（exemptStates）状态集合：唯一来源 config/rules/status.json */
-let _doneCache = null;
-function doneSet() {
+/** 无现算上下文的存量状态也走同一入口，重载配置时换掉缓存。 */
+let readerCache = null;
+function statusViewOf(code) {
   const R = rt().R;
-  if (!_doneCache || _doneCache.R !== R) {
-    _doneCache = { R, done: new Set(N.status.doneStates(R)), exempt: new Set(N.status.exemptStates(R)) };
-  }
-  return _doneCache;
+  if (!readerCache || readerCache.R !== R) readerCache = { R, reader: N.status.createStatusReader(R) };
+  return readerCache.reader.viewOf(code);
 }
 
 /**
@@ -77,9 +75,9 @@ function live(r) {
   const c = sm.ctxOf(r.id);
   const a = sm.amountOf(r.id);
   const status = c ? c.status.status : r.processing_status;
-  const done = doneSet().done.has(status);   // 2026-12-23：已闭环/无需处理不再挂阻断标记（否则列表「需处理」与状态冲突）
+  const statusView = c ? c.statusView : statusViewOf(status);
   return {
-    status,
+    status, statusView,
     nextAction: c ? (c.status.nextAction || null) : (r.next_action || null),
     // 需票且未补票时取 3.0 判定动作；否则沿用存量（2.1 里 not_applicable 等人工结论只存在这一列）
     missingAction: c && c.oa.missingAction ? c.oa.missingAction : r.missing_action,
@@ -87,7 +85,7 @@ function live(r) {
     amountSource: a ? (a.ok ? a.source : null) : r.amount_source,
     // 2026-11-26 13:38：其他类取不到金额 = 无需金额（不阻断）；其余取不到 = 阻断（oa_amount_unsourced）
     // 2026-12-23：已终结状态（closed/not_applicable/no_action）不再输出阻断标记，只保留无需金额提示
-    amountFlags: a ? (a.notRequired ? [rt().R.oaAmount.notRequired.code] : (a.ok || done ? [] : [rt().R.oaAmount.blockCode])) : [],
+    amountFlags: a ? (a.notRequired ? [rt().R.oaAmount.notRequired.code] : (a.ok || statusView.terminal ? [] : [rt().R.oaAmount.blockCode])) : [],
     ctx: c,
   };
 }
@@ -102,21 +100,24 @@ function summary(opt = {}) {
   const { R, repo } = rt();
   const st = meta(); const project = opt.project || null;
   const docs = repo.all(`SELECT id, project, process_type, processing_status, next_action, missing_action, amount_cents, amount_source
-    FROM v3_oa_document WHERE business_scope='in_scope'`).map(r => ({ ...r, L: live(r) }));
+    FROM v3_oa_document WHERE business_scope=?`, [R.status.inScopeCode]).map(r => ({ ...r, L: live(r) }));
   const scoped = project ? docs.filter(d => d.project === project) : docs;
   const byStatus = {};
   for (const d of scoped) byStatus[d.L.status] = (byStatus[d.L.status] || 0) + 1;
-  const pj = new Map(); const DS = doneSet();
+  const pj = new Map();
   for (const d of docs) {
     const k = d.project; const x = pj.get(k) || { project: k, total: 0, closed: 0, na: 0 };
-    x.total++; if (DS.done.has(d.L.status) && !DS.exempt.has(d.L.status)) x.closed++; if (DS.exempt.has(d.L.status)) x.na++; pj.set(k, x);
+    x.total++;
+    if (d.L.statusView.exempt) x.na++;
+    else if (d.L.statusView.terminal) x.closed++;
+    pj.set(k, x);
   }
   const pt = new Map();
-  for (const d of scoped) { const x = pt.get(d.process_type) || { c: 0, pending: 0 }; x.c++; if (!DS.done.has(d.L.status)) x.pending++; pt.set(d.process_type, x); }
+  for (const d of scoped) { const x = pt.get(d.process_type) || { c: 0, pending: 0 }; x.c++; if (d.L.statusView.todo) x.pending++; pt.set(d.process_type, x); }
   const byProcessType = Object.entries(R.processTypes.types || {}).map(([key, v]) => ({
     key, name: v.name, needsInvoice: v.needsInvoice, total: pt.get(key) ? pt.get(key).c : 0, pending: pt.get(key) ? pt.get(key).pending : 0,
   }));
-  const ex = sm.exceptionModel().items;
+  const ex = sm.exceptionModel();
   const sync = repo.get(`SELECT MAX(finished_at) lastAt, SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) failed FROM v3_fetch_run`);
   const counts = {
     waitingInvoice: byStatus.waiting_invoice || 0, waitingCollection: byStatus.waiting_collection || 0, waitingDeduction: byStatus.waiting_deduction || 0,
@@ -124,14 +125,14 @@ function summary(opt = {}) {
     waitingWriteback: byStatus.waiting_writeback || 0, closed: byStatus.closed || 0, notApplicable: byStatus.not_applicable || 0,
     noAction: byStatus.no_action || 0, fresh: byStatus.new || 0,
   };
-  counts.pending = counts.waitingInvoice + counts.waitingCollection + counts.waitingDeduction + counts.waitingVoucher + counts.waitingNccEntry + counts.waitingWriteback + counts.fresh;
+  counts.pending = scoped.filter(d => d.L.statusView.todo).length;
   return {
     project,
     total: Object.values(byStatus).reduce((s, n) => s + n, 0),
     counts, byStatus, byProcessType,
     statusLabels: Object.fromEntries(Object.entries(st).map(([k, v]) => [k, v.label])),
     projects: [...pj.values()].sort((a, b) => String(a.project).localeCompare(String(b.project))),
-    exceptions: { open: ex.filter(x => x.status === 'open').length, handling: ex.filter(x => x.status === 'handling').length, total: ex.length },
+    exceptions: { open: ex.open.filter(x => x.status === 'open').length, handling: ex.open.filter(x => x.status === 'handling').length, total: ex.items.length },
     sync: { lastAt: sync.lastAt || null, failedRuns: sync.failed || 0 },
     builtAt: new Date().toISOString(),
     statusSource: '现算（不落库）',
@@ -147,8 +148,7 @@ const SORTS = {
 function todos(opt = {}) {
   const { R, repo } = rt();
   const st = meta(); const act = actions();
-  const todoStates = Object.entries(st).filter(([, v]) => v.todo).map(([k]) => k);
-  const where = ["d.business_scope='in_scope'"]; const args = [];
+  const where = ['d.business_scope=?']; const args = [R.status.inScopeCode];
   if (opt.project) { where.push('d.project=?'); args.push(opt.project); }
   if (opt.processType) { where.push('d.process_type=?'); args.push(opt.processType); }
   // 2026-12-06：资金计划单从「OA 流程」移出（改由 资金 → 委托付款 按项目展示）。
@@ -164,7 +164,7 @@ function todos(opt = {}) {
   let want = null;
   if (opt.status) want = [opt.status];
   else if (opt.group) { const g = (R.status.todoGroups || []).find(x => x.key === opt.group); if (g && g.states.length) want = g.states; }
-  else if (opt.onlyTodo !== false) want = todoStates.length ? todoStates : ['new'];
+  else if (opt.onlyTodo !== false) rows = rows.filter(r => r.L.statusView.todo);
   if (want) { const s = new Set(want); rows = rows.filter(r => s.has(r.L.status)); }
   rows.sort(SORTS[opt.sort] || SORTS.completed);
   const total = rows.length;
@@ -229,10 +229,10 @@ function todos(opt = {}) {
       flowSideLabel: flowSideOf(r.process_type, r.applicant, me) === 'mine' ? '我发起的' : (flowSideOf(r.process_type, r.applicant, me) === 'received' ? '我接收的' : null),
       amountCents: r.L.amountCents, amountSource: r.L.amountSource, flags: r.L.amountFlags || [],
       completedAt: r.completed_at, businessDate: r.business_date,
-      status: r.L.status, statusLabel: s.label || r.L.status,
+      status: r.L.status, statusView: r.L.statusView, statusLabel: s.label || r.L.status,
       nextAction: r.L.nextAction || null, nextActionLabel: (act[r.L.nextAction] || {}).label || null,
       missingAction: r.L.missingAction, missingActionLabel: am ? am.label : null,
-      invoiceCount: invCnt[r.id] || 0, voucherCount: vchCnt[r.id] || 0, exceptionCount: exc.get(String(r.id)) || 0,
+      invoiceCount: invCnt[r.id] || 0, voucherCount: vchCnt[r.id] || 0, exceptionCount: r.L.statusView.terminal ? 0 : (exc.get(String(r.id)) || 0),
       severity: s.severity || 'muted',
       stored: { status: r.processing_status, nextAction: r.next_action || null, amountCents: r.amount_cents, amountSource: r.amount_source },
     };
@@ -241,13 +241,13 @@ function todos(opt = {}) {
 }
 
 function closed(opt = {}) {
-  const { repo } = rt();
-  const where = ["d.business_scope='in_scope'"]; const args = [];
+  const { repo, R } = rt();
+  const where = ['d.business_scope=?']; const args = [R.status.inScopeCode];
   if (opt.project) { where.push('d.project=?'); args.push(opt.project); }
   if (opt.keyword) { const k = keywordClause(['d.doc_no', 'd.title'], opt.keyword, { amountCols: ['d.amount_cents'] }); where.push(k.sql); args.push(...k.args); }
   const rows = repo.all(`SELECT d.id, d.doc_no, d.title, d.process_type, d.project, d.amount_cents, d.amount_source, d.completed_at,
       d.processing_status, d.next_action, d.missing_action FROM v3_oa_document d WHERE ${where.join(' AND ')}`, args)
-    .map(r => ({ ...r, L: live(r) })).filter(r => r.L.status === 'closed')
+    .map(r => ({ ...r, L: live(r) })).filter(r => r.L.statusView.terminal && !r.L.statusView.exempt)
     .sort((a, b) => String(b.completed_at || '').localeCompare(String(a.completed_at || '')) || a.id - b.id);
   const pageSize = Math.min(500, Math.max(1, Number(opt.pageSize) || 50));
   const page = Math.max(1, Number(opt.page) || 1);
@@ -304,7 +304,7 @@ function exceptions(opt = {}) {
       const o = objOf(x);
       return { id: x.id, exception_type: x.exception_type, object_type: x.object_type, object_id: x.object_id, reason: x.reason,
         recommended_action: x.recommended_action, status: x.status, created_at: x.created_at, source: x.source,
-        docNo: o.docNo || null, title: o.title || null, amountCents: o.amountCents == null ? null : o.amountCents,
+      auditAlert: !!x.auditAlert, docNo: o.docNo || null, title: o.title || null, amountCents: o.amountCents == null ? null : o.amountCents,
         books: o.books || [], month: o.month || null };
     });
   return { byType, items, total: open.length };
@@ -321,7 +321,8 @@ function docDetail(oaId) {
   d.oa.stored = stored;
   const invNos = new Set(d.invoices.map(i => String(i.invoice_no))); const attIds = new Set(d.attachments.map(x => String(x.id)));
   const rank = { oa: 0, invoice: 1 };
-  d.exceptions = sm.exceptionModel().open.filter(e => (e.object_type === 'oa' && String(e.object_id) === String(d.oa.id))
+  d.statusView = c ? c.statusView : statusViewOf(d.oa.processing_status);
+  d.exceptions = d.statusView.terminal ? [] : sm.exceptionModel().open.filter(e => (e.object_type === 'oa' && String(e.object_id) === String(d.oa.id))
       || (e.object_type === 'invoice' && invNos.has(String(e.object_id))) || (e.object_type === 'attachment' && attIds.has(String(e.object_id))))
     .sort((x, y) => ((rank[x.object_type] ?? 2) - (rank[y.object_type] ?? 2)) || ((y.id || 0) - (x.id || 0)))
     .map(e => ({ exception_type: e.exception_type, reason: e.reason, recommended_action: e.recommended_action, status: e.status, object_type: e.object_type }));
@@ -380,18 +381,18 @@ function shape(c) {
   return {
     oaId: c.oa.id, docNo: c.oa.docNo, project: c.oa.project || null, processType: c.oa.processType || null,
     amountCents: c.oa.amountCents == null ? null : c.oa.amountCents, status: c.status.status, closed: !!c.closure.closed,
-    exempt: doneSet().exempt.has(c.status.status),
+    statusView: c.statusView, exempt: c.statusView.exempt,
     failed: c.closure.failed || [], advisory: c.closure.advisory || [],
     checks: (c.closure.checks || []).map(x => ({ no: x.no, key: x.key, label: x.label, ok: x.ok, blocking: x.blocking !== false, detail: x.detail })),
   };
 }
-const exempt = r => doneSet().exempt.has(r.status);
+const exempt = r => r.exempt;
 
 function closureMatrix(p = {}) {
   const opt = {}; if (p.project) opt.project = p.project; if (p.limit) opt.limit = Number(p.limit);
   let rows = sm.buildContexts(opt).list.map(shape);
   if (p.status) rows = rows.filter(r => r.status === p.status);
-  if (p.onlyFailed === '1') rows = rows.filter(r => !r.closed);
+  if (p.onlyFailed === '1') rows = rows.filter(r => !r.closed && !r.statusView.terminal);
   const byCheck = {};
   for (const r of rows) {
     if (exempt(r)) continue;
