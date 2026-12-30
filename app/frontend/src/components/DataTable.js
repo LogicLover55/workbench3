@@ -1,7 +1,8 @@
 // 数据表：排序（asc→desc→无；服务端分页时交给服务端）、多选（批量操作插槽）、固定表头、列显隐本地保存、J/K/Enter 键盘（只在当前页签）
 //   progressive：全量数据分批渲染（每帧追加一批，不截断，NCC 凭证用）；否则超过 pageSize 显示「显示更多」
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from '../vue.js';
-import { sortRows, nextSort, loadColState, saveColState, clearColState, toggleHidden, toggleKey, toggleAllKeys } from '../lib/table.js';
+import { useTableColumns } from '../lib/useTableColumns.js';
+import { useTableSelection } from '../lib/useTableSelection.js';
 import { keyAction, moveIndex } from '../lib/keys.js';
 import { textOf } from '../lib/pick.js';
 import { displayText, objectText, codeLabel, sellerText } from '../lib/labels.js';
@@ -49,16 +50,12 @@ export default {
   emits: ['open', 'focus-row', 'selection', 'sort'],
   setup(props, { emit }) {
     const T = useTab();
-    const sortKey = ref(null);
-    const sortDir = ref(null);
-    const hidden = ref(loadColState(storage, props.tableId, props.columns).hidden);
-    const cfgOpen = ref(false);
-    const selected = ref([]);
+    const columns = useTableColumns(props, storage, emit);
+    const { sorted, valueOf } = columns;
     const limit = ref(props.pageSize);
     const active = ref(-1);
     const scroller = ref(null);
 
-    watch(() => props.columns.map(c => c.key).join('|'), () => { hidden.value = loadColState(storage, props.tableId, props.columns).hidden; });
     let raf = 0;
     const firstLimit = () => (props.progressive ? Math.min(props.chunk, props.rows.length) : props.pageSize);
     const grow = () => {   // 分批渲染：每帧追加 chunk 行，直到全部渲染
@@ -67,32 +64,22 @@ export default {
       const step = () => { if (limit.value < sorted.value.length) { limit.value = Math.min(sorted.value.length, limit.value + props.chunk); raf = requestAnimationFrame(step); } };
       raf = requestAnimationFrame(step);
     };
-    watch(() => props.rows, () => { limit.value = firstLimit(); selected.value = selected.value.filter(k => keyList.value.includes(k)); emit('selection', selectedRows.value); grow(); });
+    watch(() => props.rows, () => { limit.value = firstLimit(); grow(); });
 
-    const valueOf = (r, c) => (c.get ? c.get(r) : r[c.key]);
     const keyOf = (r, i) => {
       if (typeof props.rowKey === 'function') return String(props.rowKey(r));
       if (props.rowKey && r && r[props.rowKey] != null) return String(r[props.rowKey]);
       return 'i' + i;
     };
-    const visCols = computed(() => props.columns.filter(c => !hidden.value.includes(c.key)));
-    // 2026-12-26 A+C：列定义带 cls 的表格用固定列宽布局（colgroup 按列类给宽，单据列吃掉剩余宽度并省略号）
-    const fixedCols = computed(() => props.columns.some(c => !!c.cls));
-    const sorted = computed(() => {
-      const c = props.columns.find(x => x.key === sortKey.value);
-      if (!c || props.serverSort) return props.rows.slice();
-      return sortRows(props.rows, r => (c.sortValue ? c.sortValue(r) : valueOf(r, c)), sortDir.value);
-    });
     const shown = computed(() => sorted.value.slice(0, limit.value));
-    const keyList = computed(() => sorted.value.map((r, i) => keyOf(r, props.rows.indexOf(r) >= 0 ? props.rows.indexOf(r) : i)));
-    const shownKeys = computed(() => keyList.value.slice(0, limit.value));
-    const selectedRows = computed(() => sorted.value.filter((r, i) => selected.value.includes(keyList.value[i])));
-    const rowOk = r => !props.rowSelectable || !!props.rowSelectable(r);
+    const rowKeys = computed(() => new Map(props.rows.map((r, i) => [r, keyOf(r, i)])));
+    const keyList = computed(() => sorted.value.map(r => rowKeys.value.get(r)));
+    const selection = useTableSelection(props, sorted, keyList, shown, emit);
     /** 勾选合计：整数分求和（全整数运算）；无金额的行不计入，单独报条数 */
     const selSum = computed(() => {
       if (!props.sumOf) return null;
       let cents = 0, noAmount = 0;
-      for (const r of selectedRows.value) {
+      for (const r of selection.selectedRows.value) {
         let v = null;
         try { v = props.sumOf(r); } catch (e) { v = null; }
         const n = v == null || v === '' ? NaN : Number(v);
@@ -100,26 +87,13 @@ export default {
       }
       return { cents, noAmount };
     });
-    // 可选行的 key（表头全选只作用于这些行，不可发起的行永远不进选中集）
-    const pickableKeys = computed(() => shown.value.map((r, i) => (rowOk(r) ? keyList.value[i] : null)).filter(Boolean));
-    const allChecked = computed(() => pickableKeys.value.length > 0 && pickableKeys.value.every(k => selected.value.includes(k)));
-    const someChecked = computed(() => !allChecked.value && pickableKeys.value.some(k => selected.value.includes(k)));
 
     watch(() => props.activeKey, k => { if (k == null) return; const i = keyList.value.indexOf(String(k)); if (i >= 0) active.value = i; });
 
     const toggleSort = key => {
-      const n = nextSort(sortKey.value, sortDir.value, key); sortKey.value = n.key; sortDir.value = n.dir;
-      if (props.serverSort) { const c = props.columns.find(x => x.key === key) || {}; emit('sort', { key, fields: c.fields || [key], dir: n.dir }); }
-      else if (props.progressive) { limit.value = firstLimit(); grow(); }
+      columns.toggleSort(key);
+      if (!props.serverSort && props.progressive) { limit.value = firstLimit(); grow(); }
     };
-    const sortable = c => c.sort !== false && (!props.serverSort || (Array.isArray(c.fields) && c.fields.length > 0));
-    const ariaSort = c => (sortKey.value === c.key ? (sortDir.value === 'asc' ? 'ascending' : 'descending') : 'none');
-    const toggleCol = key => { hidden.value = toggleHidden(hidden.value, key, props.columns.map(c => c.key)); saveColState(storage, props.tableId, { hidden: hidden.value }); };
-    const resetCols = () => { clearColState(storage, props.tableId); hidden.value = loadColState(null, '', props.columns).hidden; };
-    const toggleSel = i => { if (props.rowSelectable && !props.rowSelectable(shown.value[i])) return; selected.value = toggleKey(selected.value, keyList.value[i]); emit('selection', selectedRows.value); };
-    const toggleAll = () => { selected.value = toggleAllKeys(selected.value, pickableKeys.value); emit('selection', selectedRows.value); };
-    const clearSel = () => { selected.value = []; emit('selection', []); };
-    const isSel = i => selected.value.includes(keyList.value[i]);
 
     const scrollActive = () => nextTick(() => {
       const el = scroller.value && scroller.value.querySelector('tr[data-active="1"]');
@@ -186,8 +160,8 @@ export default {
       return `共 ${props.rows.length} 条` + (sorted.value.length > shown.value.length ? `，显示前 ${shown.value.length} 条` : '');
     });
 
-    return { sortKey, sortDir, hidden, cfgOpen, selected, limit, active, scroller, visCols, fixedCols, sorted, shown, selectedRows, selSum, allChecked, someChecked,
-      valueOf, keyOf, toggleSort, sortable, ariaSort, toggleCol, resetCols, toggleSel, toggleAll, clearSel, isSel, rowOk, onRow, onLink, alignOf, textCell, titleOf, subOf, subParts, confTitle, noteOf, needLabel, countText, yuanText: yuan };
+    return { ...columns, ...selection, limit, active, scroller, shown, selSum,
+      keyOf, toggleSort, onRow, onLink, alignOf, textCell, titleOf, subOf, subParts, confTitle, noteOf, needLabel, countText, yuanText: yuan };
   },
   template: `<div class="wb-table-wrap" :data-dense="dense ? '1' : null" :data-loading="loading ? '1' : null">
     <div class="wb-table-tools">
@@ -221,7 +195,7 @@ export default {
         <tbody>
           <template v-for="(r, i) in shown" :key="keyOf(r, i)">
           <tr class="wb-row" :data-active="i === active ? '1' : null" :data-selected="isSel(i) ? '1' : null" @click="onRow(r, i)">
-            <td v-if="selectable" class="wb-col-check" @click.stop><input type="checkbox" :aria-label="'选择第 ' + (i + 1) + ' 行'" :checked="isSel(i)" :disabled="rowSelectable && !rowSelectable(r)" :title="rowSelectable && !rowSelectable(r) ? '该行不可发起' : null" @change="toggleSel(i)"></td>
+            <td v-if="selectable" class="wb-col-check" @click.stop><input type="checkbox" :aria-label="'选择第 ' + (i + 1) + ' 行'" :checked="isSel(i)" :disabled="!rowOk(r)" :title="!rowOk(r) ? '该行不可发起' : null" @change="toggleSel(i)"></td>
             <td v-for="c in visCols" :key="c.key" :data-align="alignOf(c)" :data-type="c.type || 'text'" :class="c.cls || null">
               <slot :name="'cell-' + c.key" :row="r" :value="valueOf(r, c)">
                 <Money v-if="c.type === 'money'" :cents="valueOf(r, c)" :side="c.side || ''" />

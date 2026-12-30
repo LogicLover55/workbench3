@@ -12,6 +12,7 @@
 import { reactive, computed, onMounted, onBeforeUnmount, watch } from '../vue.js';
 import { api } from '../api/endpoints.js';
 import { toast, notify } from '../stores/app.js';
+import BatchConfirm from './BatchConfirm.js';
 
 const money = (c) => (c == null ? '--' : (c / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','));
 
@@ -36,6 +37,7 @@ function extOf(r) {
 
 export default {
   name: 'TransferDocBatch',
+  components: { BatchConfirm },
   props: { data: { type: Object, default: null }, ctx: { type: Object, default: null } },
   emits: ['reload'],
   setup(props, { emit }) {
@@ -67,7 +69,8 @@ export default {
       .filter(d => d.rows.length));
 
     const keyOf = r => `${r.docKey}#${r.rowIndex}`;
-    const isSel = r => sel.keys.includes(keyOf(r));
+    const isSel = r => !r.taken && sel.keys.includes(keyOf(r));
+    watch(() => st.taken, taken => { sel.keys = sel.keys.filter(key => !taken.has(key)); });
     const docOpen = d => !!open.docs[d.docKey];
     const rowCount = computed(() => docViews.value.reduce((s, d) => s + d.rows.length, 0));
 
@@ -111,7 +114,7 @@ export default {
     }
 
     async function submit() {
-      if (st.busy) return;
+      if (!st.confirmOpen || st.busy || !selected.value.length) return;
       if (String(st.confirmText || '').trim() !== money(totalCents.value)) {
         toast(`确认金额不符：请输入本批合计 ${money(totalCents.value)}`, 'warn');
         return;
@@ -234,7 +237,9 @@ export default {
     /** 生成凭证：先预演看分录，确认无误再真正落库（不涉及外部系统，风险低于发起转账，
      *  不需要逐字输入合计那套仪式性确认，但仍要先看一眼分录再点确认，避免盲点）。 */
     async function askVoucher() {
+      if (st.voucherBusy) return;
       if (!selected.value.length) { toast('先勾选要生成凭证的行', 'warn'); return; }
+      const source = props.data;
       const items = selected.value.map(r => ({
         docKey: r.docKey, rowIndex: r.rowIndex, boardKey: r.boardKey, boardLabel: r.boardLabel,
         summary: sumVal(r), kind: KIND_OF[r.type] || '其他', amountCents: r.amountCents, detail: r.detail || null,
@@ -242,12 +247,20 @@ export default {
       st.voucherBusy = true;
       try {
         const d = await api.transfer.voucherPreview({ items });
+        if (source !== props.data || items.length !== selected.value.length
+          || items.some((it, i) => keyOf(it) !== keyOf(selected.value[i]) || it.summary !== sumVal(selected.value[i]))) return;
         st.voucherPreview = d.plans || [];
         st.voucherPreviewOpen = true;
       } catch (e) { toast('预演失败：' + (e.message || e), 'danger'); }
       finally { st.voucherBusy = false; }
     }
+    const canGenerate = computed(() => {
+      const keys = new Set(selected.value.map(keyOf));
+      const plans = st.voucherPreview || [];
+      return plans.every(p => keys.has(keyOf(p))) && plans.some(p => !p.blockers || !p.blockers.length);
+    });
     async function confirmVoucher() {
+      if (!st.voucherPreviewOpen || st.voucherBusy || !canGenerate.value) return;
       const plans = st.voucherPreview || [];
       const items = plans.map(p => ({ docKey: p.docKey, rowIndex: p.rowIndex, boardKey: p.boardKey, boardLabel: p.boardLabel, summary: p.summary, kind: p.kind, amountCents: p.amountCents, detail: (selected.value.find(r => r.docKey === p.docKey && r.rowIndex === p.rowIndex) || {}).detail || null }));
       st.voucherBusy = true;
@@ -268,13 +281,18 @@ export default {
     }
 
     onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
-    watch(() => props.data, () => { sel.keys = []; edit.summary = {}; initOpen(); }, { deep: false });
+    watch(() => props.data, () => {
+      sel.keys = []; edit.summary = {};
+      if (!st.busy) st.confirmOpen = false;
+      if (!st.voucherBusy) st.voucherPreviewOpen = false;
+      initOpen();
+    });
     onMounted(() => { loadTaken(); loadVouchered(); initOpen(); st.issueDate = new Date().toLocaleDateString('sv-SE'); });
 
     return {
       docViews, keyOf, isSel, docOpen, toggleDoc, toggleRow, selectDoc, selectAll, selectableRows, clearSel,
       selected, totalCents, edit, st, askConfirm, submit, run, toggleHistory, loadHistory, toggleHistoryDetail, failReason, money, extOf,
-      askVoucher, confirmVoucher, askVerify, hintOf, sumVal, rowCount,
+      askVoucher, confirmVoucher, canGenerate, askVerify, hintOf, sumVal, rowCount,
     };
   },
   template: `<div class="wb-ep-page" data-view="transfer-doc-batch">
@@ -439,46 +457,29 @@ export default {
     </div>
   </div>
 
-  <div v-if="st.confirmOpen" class="wb-ep-mask" @click.self="st.confirmOpen = false">
-    <div class="wb-ep-modal" role="alertdialog" aria-modal="true" aria-label="确认发起" data-size="narrow">
-      <div class="wb-ep-modal__head"><span class="wb-ep-modal__title">确认发起</span></div>
-      <div class="wb-ep-modal__body">
-        <p>将把 <b>{{ selected.length }}</b> 行暂存进 OA 草稿箱（逐条自动填表），合计 <b class="wb-ep-total">¥{{ money(totalCents) }}</b>。</p>
-        <p class="wb-ep-warn">只暂存到草稿箱，不提交。</p>
-        <label class="wb-confirm__field"><span>发起日期</span><input type="date" class="wb-confirm__input" v-model="st.issueDate" /></label>
-        <ul class="wb-ep-list">
-          <li v-for="r in selected" :key="'c' + keyOf(r)">{{ r.boardLabel }} · {{ sumVal(r) }} · ¥{{ money(r.amountCents) }}</li>
-        </ul>
-        <label class="wb-confirm__field"><span>逐字输入本批合计（{{ money(totalCents) }}）确认</span><input class="wb-confirm__input" v-model="st.confirmText" /></label>
-      </div>
-      <div class="wb-ep-modal__foot">
-        <span class="wb-ep-modal__grow"></span>
-        <button type="button" class="wb-btn" @click="st.confirmOpen = false">取消</button>
-        <button type="button" class="wb-btn" data-variant="primary" :disabled="st.busy" @click="submit">{{ st.busy ? '执行中…' : '确认发起' }}</button>
-      </div>
-    </div>
-  </div>
+  <BatchConfirm v-if="st.confirmOpen" title="确认发起" action-label="确认发起" :busy="st.busy"
+    :disabled="!selected.length" @cancel="st.confirmOpen = false" @confirm="submit">
+    <p>将把 <b>{{ selected.length }}</b> 行暂存进 OA 草稿箱（逐条自动填表），合计 <b class="wb-ep-total">¥{{ money(totalCents) }}</b>。</p>
+    <p class="wb-ep-warn">只暂存到草稿箱，不提交。</p>
+    <label class="wb-confirm__field"><span>发起日期</span><input type="date" class="wb-confirm__input" v-model="st.issueDate" :disabled="st.busy" /></label>
+    <ul class="wb-ep-list">
+      <li v-for="r in selected" :key="'c' + keyOf(r)">{{ r.boardLabel }} · {{ sumVal(r) }} · ¥{{ money(r.amountCents) }}</li>
+    </ul>
+    <label class="wb-confirm__field"><span>逐字输入本批合计（{{ money(totalCents) }}）确认</span><input class="wb-confirm__input" v-model="st.confirmText" :disabled="st.busy" /></label>
+  </BatchConfirm>
 
-  <div v-if="st.voucherPreviewOpen" class="wb-ep-mask" @click.self="st.voucherPreviewOpen = false">
-    <div class="wb-ep-modal" role="alertdialog" aria-modal="true" aria-label="生成凭证" data-size="narrow">
-      <div class="wb-ep-modal__head"><span class="wb-ep-modal__title">生成凭证草稿</span></div>
-      <div class="wb-ep-modal__body">
-        <p class="wb-ep-warn">只生成草稿，不写 NCC。</p>
-        <div v-for="p in (st.voucherPreview||[])" :key="p.docKey + '#' + p.rowIndex">
-          <p><b>{{ p.boardLabel }}</b> · {{ p.summary }} · ¥{{ p.amountText }} · 模板：{{ p.templateLabel || '未命中' }}</p>
-          <p v-if="p.blockers && p.blockers.length" class="wb-ep-block">{{ p.blockers.map(b => b.message).join('；') }}</p>
-          <ul v-else class="wb-ep-list">
-            <li v-for="(l, i) in (p.lines||[])" :key="i">{{ l.side === 'debit' ? '借' : '贷' }} {{ l.subjectCode }} {{ l.subjectName }} ¥{{ money(l.amountCents) }}</li>
-          </ul>
-          <p v-if="p.warnings && p.warnings.length" class="wb-ep-muted">{{ p.warnings.map(w => w.message).join('；') }}</p>
-        </div>
-      </div>
-      <div class="wb-ep-modal__foot">
-        <span class="wb-ep-modal__grow"></span>
-        <button type="button" class="wb-btn" @click="st.voucherPreviewOpen = false">取消</button>
-        <button type="button" class="wb-btn" data-variant="primary" :disabled="st.voucherBusy || !(st.voucherPreview||[]).some(p => !p.blockers || !p.blockers.length)" @click="confirmVoucher">{{ st.voucherBusy ? '生成中…' : '确认生成' }}</button>
-      </div>
+  <BatchConfirm v-if="st.voucherPreviewOpen" title="生成凭证草稿" action-label="确认生成" busy-label="生成中…"
+    :busy="st.voucherBusy" :disabled="!canGenerate" @cancel="st.voucherPreviewOpen = false" @confirm="confirmVoucher">
+    <p class="wb-ep-warn">只生成草稿，不写 NCC。</p>
+    <div v-for="p in (st.voucherPreview||[])" :key="p.docKey + '#' + p.rowIndex">
+      <p><b>{{ p.boardLabel }}</b> · {{ p.summary }} · ¥{{ p.amountText }} ·
+        模板：{{ p.templateLabel || '未命中' }}</p>
+      <p v-if="p.blockers && p.blockers.length" class="wb-ep-block">{{ p.blockers.map(b => b.message).join('；') }}</p>
+      <ul v-else class="wb-ep-list">
+        <li v-for="(l, i) in (p.lines||[])" :key="i">{{ l.side === 'debit' ? '借' : '贷' }} {{ l.subjectCode }} {{ l.subjectName }} ¥{{ money(l.amountCents) }}</li>
+      </ul>
+      <p v-if="p.warnings && p.warnings.length" class="wb-ep-muted">{{ p.warnings.map(w => w.message).join('；') }}</p>
     </div>
-  </div>
+  </BatchConfirm>
 </div>`,
 };
