@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { load, ConfigError } = require('../../backend/app/config');
 const { books } = require('../../backend/app/configValidators/core');
 const { p2StatusExempt, p2OaAmount, p2VoucherTodo } = require('../../backend/app/configValidators/oa');
-const { p2Tolerance, p2FinanceBoard } = require('../../backend/app/configValidators/finance');
+const { p2Tolerance, p2FinanceBoard, p2Exceptions } = require('../../backend/app/configValidators/finance');
 const { p2D2, p2YishuiProjects } = require('../../backend/app/configValidators/invoice');
 const { p2LeafSideRule } = require('../../backend/app/configValidators/voucher');
 
@@ -104,6 +104,12 @@ test('看板拒绝科目重复、错挂、范围重叠和模糊关键词', () =>
     { extraCostCodes: ['11', '1101'] }, { settlementKeyword: '%' }, { settlementKeyword: '' }]) {
     bad(p2FinanceBoard, { rules: { financeBoard: { ...f, ...patch } } }, /finance-board/);
   }
+});
+
+test('累计占用异常不能随单据闭环而消失', () => {
+  const exceptions = structuredClone(load().rules.exceptions);
+  exceptions.types.oa_voucher_over_alloc.alertAfterClosure = false;
+  bad(p2Exceptions, { rules: { exceptions } }, /累计超占/);
 });
 
 test('凭证待办必须唯一分组且只含可操作状态', () => {

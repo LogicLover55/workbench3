@@ -8,6 +8,7 @@
  */
 const { need, needArr, needObj, str, cents } = require('./_kit');
 const { deductionState } = require('./deduction');
+const { derive } = require('./exceptions');
 
 const VERSION = 'status-v3.0';
 const W = 'status.json';
@@ -122,4 +123,39 @@ function exemptStates(R) {
   return needArr(R, 'status.exemptStates', W);
 }
 
-module.exports = { compute, collectionState, isZeroAmountCtrip, deductionState, doneStates, exemptStates, VERSION };
+/** 分摊额只有缺失时才回退单据金额。显式 0 可能是已分摊完的余量。 */
+function voucherAllocations(rows, amountCents) {
+  return rows.map(v => ({
+    voucherId: v.id, voucherNo: v.voucher_no, postingStatus: v.posting_status,
+    allocationCents: v.allocation_cents ?? amountCents,
+  }));
+}
+
+/** 每批单据共享同一份状态元数据。原始异常供审计和同步使用，活动异常只用于展示。 */
+function createStatusReader(R) {
+  const states = needObj(R, 'status.states', W);
+  const done = new Set(doneStates(R));
+  const exempt = new Set(exemptStates(R));
+  const views = new Map();
+  for (const [code, state] of Object.entries(states)) {
+    const terminal = done.has(code);
+    views.set(code, Object.freeze({
+      known: true, terminal, exempt: terminal && exempt.has(code), todo: !terminal && !!state.todo,
+    }));
+  }
+  const unknown = Object.freeze({ known: false, terminal: false, exempt: false, todo: false });
+  const viewOf = code => views.get(code) || unknown;
+  function evaluate(ctx) {
+    const exceptions = derive(ctx, R);
+    const status = compute(ctx, R);
+    const statusView = viewOf(status.status);
+    // 单笔凭证都平衡也可能合计超占。保留独立核查提示，不重新打开单据。
+    const activeExceptions = statusView.terminal ? [] : exceptions;
+    const auditAlerts = statusView.terminal && !statusView.exempt
+      ? exceptions.filter(e => R.exceptions.types[e.type]?.alertAfterClosure === true) : [];
+    return { status, statusView, exceptions, activeExceptions, auditAlerts };
+  }
+  return { viewOf, evaluate };
+}
+
+module.exports = { compute, collectionState, isZeroAmountCtrip, deductionState, doneStates, exemptStates, voucherAllocations, createStatusReader, VERSION };

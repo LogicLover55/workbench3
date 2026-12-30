@@ -147,7 +147,7 @@ function context(oaId) {
 
   // 未决异常：单据级 + 挂在本单发票上的
   const invNos = new Set((ctx.invoices || []).map(i => String(i.invoiceNo)));
-  const exceptions = sm.exceptionModel().open
+  const exceptions = ctx.statusView.terminal ? [] : sm.exceptionModel().open
     .filter(e => (e.object_type === 'oa' && String(e.object_id) === String(id)) || (e.object_type === 'invoice' && invNos.has(String(e.object_id))))
     .map(e => ({ type: e.exception_type, reason: e.reason, status: e.status, objectType: e.object_type, objectId: e.object_id }));
 
@@ -272,7 +272,7 @@ function context(oaId) {
     oaId: id, docNo: doc.doc_no, title: doc.title, processType: doc.process_type,
     project: doc.project || null, applicant: doc.applicant || null,
     status: ctx.status.status, statusLabel: (states[ctx.status.status] || {}).label || ctx.status.status,
-    done: !!(states[ctx.status.status] && states[ctx.status.status].group === 'done'),
+    statusView: ctx.statusView, done: ctx.statusView.terminal,
     statusReasons: sm.explain(ctx),
     amount: {
       cents: ctx.oa.amountCents == null ? null : Number(ctx.oa.amountCents),

@@ -86,6 +86,8 @@
       "loader": "config",
       "tests": [
         "tests/frontend/p4t_third.test.js",
+        "tests/rules/statusViews.test.js",
+        "tests/frontend/statusPresentation.test.js",
         "tests/rules/config.test.js",
         "tests/rules/financeBoard.test.js"
       ],
@@ -109,9 +111,11 @@
       "domain": "例外",
       "loader": "config",
       "tests": [
-        "tests/fixes/dedup_renumber_20261215.test.js"
+        "tests/fixes/dedup_renumber_20261215.test.js",
+        "tests/rules/config.test.js",
+        "tests/rules/statusViews.test.js"
       ],
-      "note": "derivable 必须登记在 types"
+      "note": "derivable 必须登记在 types。累计超占在闭环后仍供异常中心核查，不给终态单据追加待办或月结阻断。"
     },
     {
       "key": "cashflow",

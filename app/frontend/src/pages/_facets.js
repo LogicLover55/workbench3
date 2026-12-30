@@ -1,20 +1,17 @@
 // 公共：服务端分页列表的 KPI / 筛选片（维度计数来自 /api/v3/list 的 facets，点击即发 f.<维度> 参数）
 import { label, app } from '../stores/app.js';
-import { SUMMARY_MAP } from './_cols.js';
+import { isTerminalStatus, statusOfRow } from '../lib/steps.js';
 
 export const facet = (d, k) => (d && d.facets && d.facets[k]) || {};
 
-/* 2026-12-15：状态卡顺序（码，不是文案）。KPI 条必须覆盖当前范围里的全部状态，
- *   原来写死 SUMMARY_MAP 只列 6 个 waiting_* → 「单待处理 23」但卡片合计 22（new/exception/已闭环都不在卡里），
- *   KPI 条与范围（未闭环/全部）的口径对不上。 */
-const STATUS_ORDER = ['new', 'waiting_invoice', 'waiting_collection', 'waiting_deduction', 'waiting_voucher',
-  'waiting_ncc_entry', 'waiting_writeback', 'exception', 'closed', 'not_applicable', 'no_action'];
-
 /** 状态分布卡（当前范围 facets.status 计数；点卡片按状态下钻筛选）。
  *  合计 = 当前范围单据总数；字典同名的两个状态（not_applicable / no_action 都叫「无需处理」）合成一张卡，where 走多值。 */
-export function statusFacetKpis(d, map = SUMMARY_MAP, field = 'status') {
+export function statusFacetKpis(d, _map, field = 'status') {
   const f = facet(d, field);
-  const codes = [...new Set([...STATUS_ORDER, ...Object.keys(f)])].filter(c => Number(f[c]) > 0);
+  // 沿用字典顺序，终态放到其他已知状态之后。未知状态保留原码和数量。
+  const meta = app.labels?.status || {};
+  const order = Object.keys(meta).sort((a, b) => Number(isTerminalStatus(a, meta)) - Number(isTerminalStatus(b, meta)));
+  const codes = [...new Set([...order, ...Object.keys(f)])].filter(c => Number(f[c]) > 0);
   const out = [];
   for (const code of codes) {
     const l = label('status', code);
@@ -44,8 +41,9 @@ export function processTypeChips(d) {
 
 /** 单待处理（含异常，与 status.json#states[].todo 同口径；异常也是要人处理的） */
 export function pendingOf(d) {
-  const f = facet(d, 'status');
-  return [...new Set([...SUMMARY_MAP.map(([, c]) => c), 'new', 'exception'])].reduce((s, c) => s + (Number(f[c]) || 0), 0);
+  const meta = app.labels?.status;
+  return Object.entries(facet(d, 'status')).reduce((sum, [status, n]) =>
+    statusOfRow({ status }, meta).todo ? sum + (Number(n) || 0) : sum, 0);
 }
 
 /**

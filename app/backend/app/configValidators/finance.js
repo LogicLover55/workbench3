@@ -29,6 +29,9 @@ function p2Cashflow(c) {
 function p2Exceptions(c) {
   const r = c.rules;
   for (const k of r.exceptions.derivable) req(r.exceptions.types[k], `exceptions.json#derivable 的 ${k} 未在 types 登记`);
+  req(r.exceptions.derivable.includes('oa_voucher_over_alloc') &&
+    r.exceptions.types.oa_voucher_over_alloc.alertAfterClosure === true,
+  'exceptions.json 累计超占须保留独立核查提示，不能因单据闭环而漏报');
 }
 
 /**

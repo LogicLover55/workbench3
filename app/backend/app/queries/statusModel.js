@@ -125,7 +125,8 @@ function contexts() {
     const subsidyOf = id => { const v = fieldOf(D, id, 'subsidy_total'); return v == null ? null : N.kit.parseCents(v); };
 
     const list = []; const byId = new Map();
-    const docs = D.docsAll.filter(d => d.business_scope === 'in_scope')
+    const reader = N.status.createStatusReader(R);
+    const docs = D.docsAll.filter(d => d.business_scope === R.status.inScopeCode)
       .sort((a, b) => String(b.completed_at || '').localeCompare(String(a.completed_at || '')) || b.id - a.id);
     for (const d of docs) {
       const judged = N.needInvoice.judge({ processType: d.process_type, needsInvoiceFinal: d.needs_invoice_final }, R);
@@ -185,8 +186,7 @@ function contexts() {
           boundCount: binds.length, postedCount: posted.length,
           debitCents: (draft && draft.total_debit_cents) || (posted.length === 1 ? posted[0].debit_cents : null), checks,
           // 2026-12-15（3 处防重复拦截 ③）：本单在各现存凭证上的占用额（缺省回退单据金额），供「累计占用超过单据金额」异常派生
-          allocations: vs.map(v => ({ voucherId: v.id, voucherNo: v.voucher_no, postingStatus: v.posting_status,
-            allocationCents: v.allocation_cents != null ? v.allocation_cents : (am && am.ok ? am.amountCents : null) })),
+          allocations: N.status.voucherAllocations(vs, amtOf(d.id)),
         },
         // applicable=false 表示「没关联凭证 → 回写还没到」，与 2.1 voucherQuery 的 null（不适用/未到）同义；
         // required 保留 2.1 字段名供 status.js 判定（status.js 只认 required !== false && !ok → 待回写）。
@@ -208,11 +208,10 @@ function contexts() {
       };
       // 2026-12-16 后续补票进度：已占用（凭证分摊额，缺省回退单据金额）/ 剩余待补 / 未入账发票合计
       const oaAmtC = ctx.oa.amountCents == null ? 0 : Number(ctx.oa.amountCents);
-      const allocatedCents = vs.reduce((s, v) => s + (v.allocation_cents != null ? Number(v.allocation_cents) : oaAmtC), 0);
+      const allocatedCents = ctx.voucher.allocations.reduce((s, v) => s + Number(v.allocationCents), 0);
       const unbookedInvoiceCents = invoices.filter(i => !ivrByInv.has(i.id)).reduce((s, i) => s + (Number(i.totalCents) || 0), 0);
       ctx.deferred = { active: !!ctx.oa.invoiceShortDeferred, allocatedCents, remainingCents: Math.max(0, oaAmtC - allocatedCents), unbookedInvoiceCents };
-      ctx.exceptions = N.exceptions.derive(ctx, R);
-      ctx.status = N.status.compute(ctx, R);
+      Object.assign(ctx, reader.evaluate(ctx));
       list.push(ctx); byId.set(d.id, ctx);
     }
     return { list, byId };
@@ -350,7 +349,11 @@ function exceptionModel() {
       for (const a of c.attachments) scope.attachment.add(String(a.id));
       for (const e of c.exceptions) {
         const k = `${e.type}|${e.objectType}|${e.objectId}`;
-        if (!derived.has(k)) derived.set(k, { ...e, oaId: c.oa.id });
+        // 共享票只计一次。优先关联仍需跟进的单据，独立核查提示只进异常中心。
+        const prev = derived.get(k);
+        if (!prev || (prev.terminalOnly && !c.statusView.terminal)) {
+          derived.set(k, { ...e, oaId: c.oa.id, terminalOnly: c.statusView.terminal, auditAlert: c.auditAlerts.includes(e) });
+        }
       }
     }
     const items = [];
@@ -359,7 +362,7 @@ function exceptionModel() {
       items.push({
         id: o ? o.id : null, exception_type: e.type, object_type: e.objectType, object_id: String(e.objectId), reason: e.reason,
         recommended_action: e.action || null, status: o && (o.status === 'resolved' || o.status === 'ignored') ? o.status : (o ? o.status : 'open'),
-        created_at: o ? o.created_at : null, source: 'derived', oaId: e.oaId,
+        created_at: o ? o.created_at : null, source: 'derived', oaId: e.oaId, terminalOnly: e.terminalOnly, auditAlert: e.auditAlert,
       });
     }
     const inScope = o => (o.object_type === 'oa' && scope.oa.has(String(o.object_id)))
@@ -371,7 +374,7 @@ function exceptionModel() {
       if (derivable.has(o.exception_type) && inScope(o) && o.exception_type !== 'oa_doc_not_found') continue;   // 3.0 已不再派生 = 条件已消除
       items.push({ ...o, source: 'stored' });
     }
-    const open = items.filter(x => x.status === 'open' || x.status === 'handling');
+    const open = items.filter(x => (!x.terminalOnly || x.auditAlert) && (x.status === 'open' || x.status === 'handling'));
     return { items, open, derivedCount: derived.size, storedKept: items.filter(x => x.source === 'stored').length };
   });
 }

@@ -13,7 +13,7 @@ import { col, chainTone } from './_cols.js';
 import { docDetail, oaIdOf } from './_detail.js';
 import { DOC_COLS } from './Index.js';
 import { statusFacetKpis, processTypeChips, flowSideChips } from './_facets.js';
-import { isTerminalStatus } from '../lib/steps.js';
+import { statusOfRow } from '../lib/steps.js';
 import ReceiptApply from '../components/ReceiptApply.js';
 import LoanApply from '../components/LoanApply.js';
 
@@ -78,7 +78,7 @@ function onPrintMessage(ev) {
 if (typeof window !== 'undefined') window.addEventListener('message', onPrintMessage);
 
 /** 已闭环 / 无需处理（status.json#states 中 group=done）：这些状态下详情里不该再有操作按钮 */
-const isDone = r => !!r && isTerminalStatus(r.status, (app.labels && app.labels.status) || {});
+const isDone = r => statusOfRow(r, app.labels?.status).terminal;
 
 /* ── 2026-12-08：行级按钮按状态显隐 ──
  * 用户口径：「交互按钮只显示当前状态需要用到的即可」。每一步只留该步的动作（+ 必要纠错），

@@ -3,10 +3,10 @@
 import { definePage } from './_page.js';
 import { api } from '../api/endpoints.js';
 import { findArray, pick } from '../lib/pick.js';
-import { col, statusKpis, SUMMARY_MAP } from './_cols.js';
+import { col, rowNeed } from './_cols.js';
 import { docDetail } from './_detail.js';
 import { app, label, flagsOf } from '../stores/app.js';
-import { isTerminalStatus } from '../lib/steps.js';
+import { statusOfRow } from '../lib/steps.js';
 import { dateText } from '../lib/format.js';
 import TodoBoard from '../components/TodoBoard.js';
 import DailyBrief from '../components/DailyBrief.js';
@@ -25,11 +25,12 @@ const docSubParts = r => {
   const who = pick(r, 'applicant'); if (who) base.push({ text: String(who) });
   const dt = dateText(pick(r, 'completedAt', 'completed_at', 'businessDate', 'business_date'), 10, '');
   if (dt) base.push({ text: dt });
-  for (const f of (flagsOf(r) || [])) {
+  const { terminal } = statusOfRow(r, app.labels?.status);
+  for (const f of terminal ? [] : flagsOf(r)) {
     const l = label('flag', f) || {};
     if (l.blocking) base.push({ text: l.label || f, cls: 'wb-docsub__tag', tone: l.severity === 'danger' ? 'danger' : 'warn' });
   }
-  if (r && r.reasonLabel) base.push({ text: String(r.reasonLabel), cls: 'wb-docsub__tag', tone: 'warn' });
+  if (!terminal && r?.reasonLabel) base.push({ text: String(r.reasonLabel), cls: 'wb-docsub__tag', tone: 'warn' });
   const out = [];
   base.forEach((it, i) => { if (i) out.push({ sep: true }); out.push(it); });
   return out;
@@ -46,7 +47,7 @@ export const docChips = (d, rows) => {
   const types = [...new Set(rows.map(r => r.processType || r.process_type).filter(Boolean))];
   return [
     ...types.map(t => ({ key: 'pt:' + t, label: label('processType', t).label, count: rows.filter(r => (r.processType || r.process_type) === t).length, filter: r => (r.processType || r.process_type) === t })),
-    { key: 'blocked', label: '仅看阻断', filter: r => !isTerminalStatus(r.status || r.processing_status, (app.labels && app.labels.status) || {}) && (flagsOf(r).some(f => label('flag', f).blocking) || (r.status || r.processing_status) === 'exception') },
+    { key: 'blocked', label: '仅看阻断', filter: r => rowNeed(r) === 'blocked' },
   ];
 };
 
