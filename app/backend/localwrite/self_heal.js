@@ -11,12 +11,12 @@
  *   · 资金计划单刷新只有手动按钮，新结束的计划单不会自动进委托付款待选。
  *
  * 原则（与既有口径一致）：
- *   ① 只做「工作台自身能力内」的事：只读易税/本地重算/重跑既有入口，不猜数、不写外部业务数据；
+ *   ① 只读易税、本地重算、恢复已登记的上传任务或未启动的收尾。未确认的外部结果不重发；
  *   ② 先发现、先留痕（self_heal 审计 + 自愈任务提醒），能自动补跑的后台补跑并复查；
  *   ③ 补不上的如实记 remaining，下一轮继续，不假成功。
  *
  * 调用方：
- *   · post_sync.runTail 末尾（每轮同步收尾自动跑 yishuiLines + derivedDrift，轻量）；
+ *   · post_sync.runTail 末尾（普通收尾恢复上传队列、补易税明细、修复派生漂移）；
  *   · worker/jobs.js#runSelfHeal（每日定时 self_heal 任务：再加 entrustPlans 与上轮收尾链失败重跑）。
  */
 const dbm = require('../repo/db');
@@ -141,34 +141,52 @@ async function refreshEntrustPlans(opt = {}) {
   };
 }
 
-/**
- * ④ 上轮收尾链失败/缺失 → 自动重跑一轮收尾链（post_sync.run(null)）。
- *   收尾链是独立子进程，失败后没有下一轮；原来要等次日 9:15 同步。这里只在
- *   「当天 daily_sync 已成功跑过、但 post_sync 没有成功记录且不在运行」时补跑，避免环境未就绪时白跑。
- */
-async function tailHealth(opt = {}) {
-  const c = cfg();
-  const day = ymdLocal();
-  const db = dbm.open(c);
-  let ps = [], daily = null;
-  try {
-    ps = db.prepare("SELECT id,status,started_at,finished_at FROM job_run WHERE job_key='post_sync' AND substr(started_at,1,10)=? ORDER BY id").all(day);
-    daily = db.prepare("SELECT status,detail_json FROM job_run WHERE job_key='daily_sync' AND substr(started_at,1,10)=? ORDER BY id DESC LIMIT 1").get(day) || null;
-  } finally { try { db.close(); } catch (e) { /* ignore */ } }
-  if (ps.some(x => x.status === 'ok' || x.status === 'partial')) return { ran: false, reason: '今日收尾链已有成功记录' };
-  if (ps.some(x => x.status === 'running')) return { ran: false, reason: '收尾链正在运行' };
-  if (!daily || !['ok', 'partial'].includes(String(daily.status))) return { ran: false, reason: `今日 daily_sync 状态 ${daily ? daily.status : '无记录'}，不补跑收尾链` };
-  // 没有收尾记录时按本轮实际成功来源恢复。已有失败收尾不一定来自最后一次同步。
-  let recoveryResults;
-  if (!ps.length && daily.detail_json) {
-    let results;
-    try { results = JSON.parse(daily.detail_json)?.results; } catch (_) { /* 旧记录缺少来源时沿用原行为 */ }
-    if (results?.oa || results?.yishui) recoveryResults = results;
-    else if (results?.ncc && Object.keys(results).length === 1) return { ran: false, reason: '本轮仅 NCC 同步成功，无需收尾' };
+/** ④ 只补最新每日同步未启动的收尾。记录不全或执行中断时，外部操作结果不明，留待核对。 */
+function recoveryPlan(db) {
+  const { tailSources } = require('./post_sync');
+  const daily = db.prepare(`SELECT id,status,detail_json FROM job_run
+    WHERE job_key='daily_sync' AND substr(started_at,1,10)=? ORDER BY id DESC LIMIT 1`).get(ymdLocal());
+  if (!daily || (daily.status !== 'ok' && daily.status !== 'partial')) {
+    return { reason: `今日 daily_sync 状态 ${daily ? daily.status : '无记录'}，不补跑收尾链` };
   }
-  const prevStatus = ps.length ? ps[ps.length - 1].status : '缺失';
-  const out = await require('./post_sync').run(null, recoveryResults);
-  return { ran: true, prevStatus, status: (out && out.status) || 'ok', warn: (out && out.detail && out.detail.warn) || null };
+  const review = reason => ({ review: true, reason: `同步 #${daily.id} ${reason}，请核对后处理` });
+  let successful;
+  try { successful = JSON.parse(daily.detail_json)?.results; } catch (_) { /* 无法确认来源 */ }
+  const results = tailSources(successful);
+  if (!Object.keys(results).length) {
+    if (successful?.ncc && Object.keys(successful).length === 1) return { reason: '本轮仅 NCC 同步成功，无需收尾' };
+    return review('成功来源缺失或无法识别');
+  }
+
+  // daily_sync 先占位，收尾 id 才会产生。同一秒完成的多轮同步也能按 id 严格区分。
+  const rows = db.prepare("SELECT id,status,detail_json FROM job_run WHERE job_key='post_sync' AND id>? ORDER BY id DESC").iterate(daily.id);
+  const options = { dailyRunId: daily.id, trigger: 'self_heal', fromSelfHeal: true, results };
+  for (const row of rows) {
+    let previous;
+    try { previous = JSON.parse(row.detail_json); } catch (_) { /* 旧记录不能可靠归属 */ }
+    const orig = previous?.options;
+    if (!orig || !Object.hasOwn(orig, 'dailyRunId')) return review(`收尾 #${row.id} 的批次不明`);
+    if (orig.dailyRunId !== daily.id) continue;  // 页面单独同步或其他批次
+    if (row.status === 'ok' || row.status === 'partial') return { reason: '本轮已有完成的收尾记录' };
+    if (row.status !== 'failed' || previous.executor !== null) return review(`收尾 #${row.id} 的外部执行结果不明`);
+    // 仅恢复未进入执行体的失败任务，且来源不超出原始范围和本批成功范围的交集。
+    const allowed = tailSources(orig.results);
+    for (const source of Object.keys(results)) if (!allowed[source]) delete results[source];
+    if (!Object.keys(results).length) return review('收尾与本轮成功来源不一致');
+    for (const key of ['collectLimit', 'deductionLimit', 'attachLimit', 'loanPayeeLimit', 'passengerLimit']) {
+      if (orig[key] != null) options[key] = orig[key];
+    }
+    return { options, prevStatus: row.status };
+  }
+  return { options, prevStatus: '缺失' };
+}
+
+async function tailHealth() {
+  const post = require('./post_sync');
+  const claim = post.reserve(recoveryPlan);
+  if (!claim.accepted) return { ran: false, ...claim };
+  const out = await post.run(claim.jobId);
+  return { ran: true, jobId: claim.jobId, prevStatus: claim.prevStatus, status: out.status, warn: out.detail?.warn || null };
 }
 
 /** 把巡检结果整理成一条提醒文案（纯函数，供自愈任务写 job_alerts 与测试用）；无问题时返回 null */
@@ -183,7 +201,13 @@ function alertOf(out) {
   else if (dd && dd.driftBefore > 0) parts.push(`派生状态漂移 ${dd.driftBefore} 处：已自动重算修复 ${dd.fixed || 0} 处${dd.driftAfter ? `，仍漂移 ${dd.driftAfter} 处需关注` : ''}`);
   const tl = it.tail;
   if (tl && tl.error) parts.push(`收尾链重跑失败：${tl.error}`);
+  else if (tl && tl.review) parts.push(tl.reason);
   else if (tl && tl.ran) parts.push(`上轮收尾链未成功（${tl.prevStatus || '缺失'}），已自动重跑（${tl.status || 'ok'}）`);
+  const uq = it.uploadQueue;
+  if (uq && uq.error) parts.push(`上传队列恢复失败：${uq.error}`);
+  if (uq && (uq.fixed || uq.remaining || uq.review)) {
+    parts.push(`上传队列已恢复 ${uq.fixed || 0} 项，剩余 ${uq.remaining || 0} 项，其中 ${uq.review || 0} 项需核对外部结果`);
+  }
   const ep = it.entrustPlans;
   if (ep && ep.error) parts.push(`资金计划单自动刷新失败：${ep.error}`);
   if (!parts.length) return null;
@@ -193,15 +217,19 @@ function alertOf(out) {
 /**
  * 总入口。
  * @param {object} opt { items?: string[], withTail?: boolean, operator?: string, limit?: number }
- *   items 默认 ['yishuiLines','derivedDrift','entrustPlans']；post_sync.runTail 只传前两项。
+ *   items 默认包括上传队列，补跑收尾时只传 yishuiLines、derivedDrift，避免递归补跑。
  *   withTail=true 时追加「上轮收尾链失败重跑」。
  */
 async function run(opt = {}) {
   const out = { version: VERSION, at: now(), skipped: null, items: {}, notes: [], fixed: 0, remaining: 0, errorCount: 0 };
   if (rt.inTestRunner()) { out.skipped = '测试进程不做自愈（NODE_TEST_CONTEXT）'; return out; }
-  const items = Array.isArray(opt.items) && opt.items.length ? opt.items : ['yishuiLines', 'derivedDrift', 'entrustPlans'];
+  const items = Array.isArray(opt.items) && opt.items.length ? opt.items : ['uploadQueue', 'yishuiLines', 'derivedDrift', 'entrustPlans'];
   const has = k => items.includes(k);
 
+  if (has('uploadQueue')) {
+    try { out.items.uploadQueue = await require('./post_upload_auto').recover(); }
+    catch (e) { out.items.uploadQueue = { fixed: 0, remaining: 0, review: 0, error: msgOf(e) }; }
+  }
   if (has('yishuiLines')) {
     try { out.items.yishuiLines = await healYishuiLines(opt); }
     catch (e) { out.items.yishuiLines = { found: 0, fixed: 0, remaining: 0, error: msgOf(e) }; }
@@ -223,7 +251,16 @@ async function run(opt = {}) {
   const it = out.items;
   if (it.yishuiLines) { out.fixed += Number(it.yishuiLines.fixed) || 0; out.remaining += Number(it.yishuiLines.remaining) || 0; if (it.yishuiLines.error) out.errorCount += 1; }
   if (it.derivedDrift) { out.fixed += Number(it.derivedDrift.fixed) || 0; out.remaining += Number(it.derivedDrift.driftAfter) || 0; if (it.derivedDrift.error) out.errorCount += 1; }
-  if (it.tail) { if (it.tail.ran) out.fixed += 1; if (it.tail.error || (it.tail.ran && it.tail.status && it.tail.status !== 'ok')) out.errorCount += 1; }
+  if (it.tail) {
+    if (it.tail.ran && it.tail.status === 'ok') out.fixed += 1;
+    if (it.tail.review) out.remaining += 1;
+    if (it.tail.error || (it.tail.ran && it.tail.status !== 'ok')) out.errorCount += 1;
+  }
+  if (it.uploadQueue) {
+    out.fixed += Number(it.uploadQueue.fixed) || 0;
+    out.remaining += Number(it.uploadQueue.remaining) || 0;  // 已包含 review
+    if (it.uploadQueue.error) out.errorCount += 1;
+  }
   if (it.entrustPlans && it.entrustPlans.error) out.errorCount += 1;
   const alert = alertOf(out);
   out.alert = alert;
@@ -239,6 +276,7 @@ async function run(opt = {}) {
           yishuiLines: it.yishuiLines || null,
           derivedDrift: it.derivedDrift ? { driftBefore: it.derivedDrift.driftBefore, fixed: it.derivedDrift.fixed, driftAfter: it.derivedDrift.driftAfter, countsBefore: it.derivedDrift.countsBefore } : null,
           tail: it.tail || null,
+          uploadQueue: it.uploadQueue || null,
           entrustPlans: it.entrustPlans || null,
           message: alert.message,
         },

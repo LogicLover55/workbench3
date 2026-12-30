@@ -8,7 +8,7 @@ const N = require('./builders/ncc');
 const YB = require('./builders/yishui');
 const OB = require('./builders/oa');
 
-const { Y, snap, isSpecial, selectTypeOf, submittedOf, COLLECTED, LOCKED } = YB;
+const { Y, snap, isSpecial, selectTypeOf, submittedOf, collectedOf, LOCKED } = YB;
 const must = (cond, msg) => { if (!cond) throw new GatewayError('BAD_PAYLOAD', msg); };
 const ysKeys = p => { must(p && p.ysInvoiceId != null && String(p.ysInvoiceId) !== '', '缺易税明细行 ID（ysInvoiceId），不能安全写'); must(p.invNo, '缺票号'); must(p.proId, '缺易税项目 proId'); };
 const rowQuery = p => ({ kind: 'invoiceRow', proId: String(p.proId), invNo: String(p.invNo), ysInvoiceId: String(p.ysInvoiceId) });
@@ -197,14 +197,30 @@ def({
   validate(p) { const b = []; try { ysKeys(p); } catch (e) { b.push(e.message); } if (!p || !p.deptId) b.push('缺易税部门 deptId'); return { blockers: b, warnings: [] }; },
   build: (p, env) => Y.collect(p, env.cfg, env.now),
   preRead: rowQuery,
-  preDecide(p, rb) { if (rb && COLLECTED.includes(String(rb.operateStatus))) return { decision: 'noop', reason: `写前回读：已采集（${rb.operateStatus}），不重复采集`, snapshot: snap(rb) }; return { decision: 'proceed', snapshot: snap(rb) }; },
+  preDecide(p, rb, env) {
+    if (rb && collectedOf(env.cfg).includes(String(rb.operateStatus))) {
+      return { decision: 'noop', reason: `写前回读：已采集（${rb.operateStatus}），不重复采集`, snapshot: snap(rb) };
+    }
+    if (rb && env.cfg.rules.yishuiStatus.codes[rb.operateStatus]?.stage !== 'saved') {
+      return { decision: 'block', reason: '易税回读状态不支持采集，请核对' };
+    }
+    return { decision: 'proceed', snapshot: snap(rb) };
+  },
   parse: okResp,
   verifyQuery: rowQuery, verifyTries: 3,
-  verify: (p, res, rb) => (rb && COLLECTED.includes(String(rb.operateStatus)) ? { ok: true, diffs: [] } : { ok: false, diffs: [{ field: 'operateStatus', expect: COLLECTED.join('/'), actual: rb ? rb.operateStatus : '回读不到' }] }),
+  verify(p, res, rb, env) {
+    const collected = collectedOf(env.cfg);
+    return rb && collected.includes(String(rb.operateStatus)) ? { ok: true, diffs: [] }
+      : { ok: false, diffs: [{ field: 'operateStatus', expect: collected.join('/'), actual: rb ? rb.operateStatus : '回读不到' }] };
+  },
   resolveQuery: rowQuery,
-  resolve: (p, res, rb) => (rb && COLLECTED.includes(String(rb.operateStatus)) ? { state: 'written', result: {} } : { state: 'absent' }),
+  resolve(p, res, rb, env) {
+    if (rb && collectedOf(env.cfg).includes(String(rb.operateStatus))) return { state: 'written', result: {} };
+    if (rb && env.cfg.rules.yishuiStatus.codes[rb.operateStatus]?.stage === 'saved') return { state: 'absent' };
+    return { state: 'ambiguous', note: '未能确认目标明细的采集状态' };
+  },
   advice: () => ['采集返回成功但回读仍未采集：易税落账有延迟，稍后点"回读确认"；不自动重采'],
-  describeVerify: () => '写前回读（已采集不写）；写后最多回读 3 次（间隔 2s），operateStatus∈05/10/15/20 即通过',
+  describeVerify: () => '写前已采集不重复写。写后最多回读 3 次，按易税状态配置的 collected 集合判断',
   throttle: T, timeoutKey: 'yishui',
 });
 

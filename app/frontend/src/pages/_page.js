@@ -4,15 +4,14 @@
 //   P4 二次修订（11-26 11:45）：期间选择器在本模块工具栏里（def.period / tab.period 声明该模块、该子视图有没有期间），
 //   期间按模块独立保存（stores/app.js#setModulePeriod）；没有期间概念的子视图不显示选择器，请求也不带期间。
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from '../vue.js';
-import { app, writeInfo, friendlyError, toast, notify, storage, modulePeriod, setModulePeriod, periodChosen, beginTask, endTask, updateTask } from '../stores/app.js';
+import { app, writeInfo, friendlyError, toast, notify, storage, beginTask, endTask, updateTask } from '../stores/app.js';
 import { navigate } from '../router.js';
 import { useTab } from '../stores/tabctx.js';
-import { findArray, matchText, autoColumns } from '../lib/pick.js';
+import { autoColumns, safe } from '../lib/pick.js';
 import { fieldName } from '../lib/labels.js';
 import { keyAction } from '../lib/keys.js';
 import { applyChipOrder, moveChip, loadChipOrder, saveChipOrder } from '../lib/chipOrder.js';
-import { loadPageSize, savePageSize } from '../lib/pager.js';
-import { createPageLoader } from '../lib/pageLoader.js';
+import { usePageQuery } from '../lib/usePageQuery.js';
 import { useRowDrawer } from '../lib/useRowDrawer.js';
 import { api, performWrite, WRITES, previewBatch, BATCH_CONFIRM_KEYS, DECISION_CONFIRM, PREVIEW_CONFIRM_KEYS, previewTransferVoucher, INFO_CONFIRM_KEYS, previewRefresh, FORM_CONFIRM, FILE_CONFIRM_KEYS, setRunAllProgress } from '../api/endpoints.js';
 import DataTable from '../components/DataTable.js';
@@ -34,7 +33,6 @@ import CostChoiceModal from '../components/CostChoiceModal.js';
 // 2026-12-11：候选很多、需要搜索的表单字段（如关联单据 300 张）用可搜索下拉，原生 select 只能滚
 import SearchSelect from '../components/SearchSelect.js';
 
-const safe = (f, d) => { try { const v = f(); return v === undefined ? d : v; } catch (e) { return d; } };
 // 2026-12-21 F6：抽屉「去处理」跳转目标（按页面名）
 // 2026-12-23 用户裁决：流程详情里的「去待判单据」按钮无意义、不会用到 → 删除（exceptions / oa 两项）。
 const PAGE_NEXT = {
@@ -71,15 +69,12 @@ export function definePage(def) {
     components: { DataTable, KpiBar, DetailDrawer, DetailBody, ConfirmPanel, DryRunPanel, ResultPanel, WriteButton, PageState, KeyValue, Pager, PeriodBar, SourceViewer, DraftModal, CostChoiceModal, SearchSelect, ...customs },
     setup() {
       const T = useTab();
-      const q = () => T.query.value || {};
-      const tabKey = ref(tabs.some(t => t.key === q().tab) ? q().tab : tabs[0].key);
-      const tab = computed(() => tabs.find(t => t.key === tabKey.value) || tabs[0]);
-      const st = reactive({ loading: false, error: null, data: null });
-      const kpiKey = ref(q().kpi || null);
-      const chipKey = ref(q().chip || null);
-      // 2026-12-08：第二维筛选片（与第一维 chips 独立并存）。用于「流程类型 × 我发起的/我接收的」
-      // 这种需要两个维度同时生效的场景——chips 是单选，塞进第一维会把流程类型清掉。
-      const chip2Key = ref(q().chip2 || null);
+      const {
+        q, ctx, tabKey, tab, tableId, st, pg, hasPeriod, period, chosen, pickPeriod,
+        kpiKey, chipKey, chip2Key, kpis, chipsRaw, chips2, allRowsRaw, rows, total, pages,
+        viewDef, viewVal, selectTab, onView, onKpi, onChip, onChip2, onPage, onSize, onSort,
+        load, clearCache,
+      } = usePageQuery({ def, tabs, T, closeDrawer: () => closeDrawer() });
       const selectedRows = ref([]);
       const confirm = reactive({ open: false, key: null, rows: [], busy: false,
         // 2026-12-03 第 5 批：建批次要逐字输入合计金额（护栏与 2.1 一致）。打开确认框时先干跑
@@ -213,104 +208,6 @@ export function definePage(def) {
       //   （合同履约成本 4 个末级科目），这里存下原请求，用户选完带 subjectChoice 原样重发。
       //   以前只把 needChoice 当一句错误提示丢掉，用户看到「请先选择成本科目」却无处可选。
       const costChoice = reactive({ open: false, nc: null, key: null, rows: [], body: null });
-      const tableId = computed(() => def.name + '.' + tab.value.key);
-      const pg = reactive({ page: Number(q().p) > 0 ? Number(q().p) : 1, pageSize: loadPageSize(storage, def.name + '.' + tab.value.key), sort: null, dir: null, keyword: T.search.value || '' });
-      const modKey = T.key || def.name;   // 期间按模块（页签）独立保存
-      const hasPeriod = computed(() => (tab.value.period !== undefined ? !!tab.value.period : !!def.period));
-      const chosen = computed(() => periodChosen(modKey));
-      // periodDefaultAll：该子视图未主动选期间时按「全部期间」显示（月份条高亮全部），
-      //   用于凭证草稿这类「草稿期间＝业务期间、跨月都要看」的列表，避免默认当月把别的月草稿藏起来。
-      const period = computed(() => {
-        if (!hasPeriod.value) return null;
-        if (tab.value.periodDefaultAll && !chosen.value) return '';
-        return modulePeriod(modKey);
-      });
-      const pickPeriod = p => setModulePeriod(modKey, p);
-      // periodChosen：用户在本页签是否主动点过月份条。为 false 时 period 只是「默认当月」的占位值，
-      //   像凭证草稿这种「按业务期间落库、跨月都要看」的列表应忽略它（否则生成的草稿换个期间就"消失"）。
-      const ctx = () => ({ book: app.book, period: period.value, periodChosen: chosen.value, query: q(), search: T.search.value || '' });
-      const loader = createPageLoader(st);
-      let dirty = false;
-      const allRowsRaw = computed(() => (st.data ? safe(() => (tab.value.rows ? tab.value.rows(st.data, ctx()) : findArray(st.data)), []) || [] : []));
-
-      // ---- 服务端维度（paged）：KPI / 筛选片的 where 合并为请求参数 ----
-      const kpisRaw = computed(() => (tab.value.kpis ? safe(() => tab.value.kpis(st.data || {}, allRowsRaw.value, ctx()), []) : []));
-      const chipsRaw = computed(() => (tab.value.chips ? safe(() => tab.value.chips(st.data || {}, allRowsRaw.value, ctx()), []) : []));
-      const chips2Raw = computed(() => (tab.value.chips2 ? safe(() => tab.value.chips2(st.data || {}, allRowsRaw.value, ctx()), []) : []));
-      /**
-       * 2026-12-08：视图切换（声明 { key:'view', label:'范围', opts:[{v,label}] }，值存页签 query）
-       * 缺省取 opts[0].v。只对声明了 view 的页面生效，其余页面不显示、请求也不带。
-       */
-      // 2026-12-08：view 既可写在页签上，也可写在页面根（Oa 页写在根，因切换页签不该丢范围）；
-      //   只读 tab.view 会让根上的 view 静默失效（实测开关不渲染，用户「找不到未闭环/全部」）
-      // 2026-12-28：view 也可为函数 (ctx)=>def|null —— 同一页签内按筛选片切换时隐藏不适用的范围开关（如单据页签选「项目计息」时不显示 未记账/未闭环/全部）
-      const viewDef = computed(() => {
-        const v = tab.value.view !== undefined ? tab.value.view : def.view;
-        const d = typeof v === 'function' ? safe(() => v(ctx()), null) : v;
-        return d || null;
-      });
-      const viewVal = computed(() => {
-        const d = viewDef.value; if (!d) return null;
-        const k = d.key || 'view'; const v = q()[k];
-        return (v && (d.opts || []).some(o => o.v === v)) ? v : d.opts[0].v;
-      });
-      function onView(v) {
-        const d = viewDef.value; if (!d) return;
-        const k = d.key || 'view';
-        // 换范围 = 换数据集：第二维（依附于当前范围的计数）一并清掉，避免留下看不见的筛选
-        chip2Key.value = null;
-        T.setQuery({ [k]: v === d.opts[0].v ? null : v, chip2: null, p: null });
-        pg.page = 1; reload();
-      }
-      const whereOf = () => {
-        const w = {};
-        const k = kpisRaw.value.find(x => x.key === kpiKey.value); if (k && k.where) Object.assign(w, k.where);
-        const c = chipsRaw.value.find(x => x.key === chipKey.value); if (c && c.where) Object.assign(w, c.where);
-        const c2 = chips2Raw.value.find(x => x.key === chip2Key.value); if (c2 && c2.where) Object.assign(w, c2.where);
-        return w;
-      };
-      const pgParams = () => ({ page: pg.page, pageSize: pg.pageSize, keyword: pg.keyword || null, sort: pg.sort, dir: pg.dir, view: viewVal.value, ...whereOf() });
-
-      async function load(force) {
-        const t = tab.value;
-        if (!T.active.value && !force) { dirty = true; loader.cancel(); return; }
-        dirty = false;
-        if (!t.load) return loader.load();
-        const p = t.paged ? pgParams() : null;
-        const ck = `${t.source || t.key}|${app.book}|${period.value}|${JSON.stringify(q().reason || '')}${JSON.stringify(q().status || '')}${hasPeriod.value ? '' : JSON.stringify(q().period || '')}|${viewVal.value || ''}|${p ? JSON.stringify(p) : ''}`;
-        return loader.load({
-          key: ck, force, request: () => t.load(ctx(), p),
-          onLoaded(d) {
-            if (t.paged && d && d.page && d.page !== pg.page) { pg.page = d.page; T.setQuery({ p: d.page > 1 ? d.page : null }); }
-          },
-        });
-      }
-      const reload = () => { if (app.booted) load(false); };
-      watch(() => q().tab, t => { const k = tabs.some(x => x.key === t) ? t : tabs[0].key; if (k !== tabKey.value) { tabKey.value = k; kpiKey.value = null; chipKey.value = null; pg.page = 1; } });
-      watch([() => q().reason, () => q().status, () => q().book], () => { closeDrawer(); pg.page = 1; });
-      watch(() => q().kpi, k => { if ((k || null) !== kpiKey.value) kpiKey.value = k || null; });
-      // 切表时先恢复本表分页和排序，再让加载监听器构造请求与缓存键。
-      watch(tabKey, () => {
-        pg.pageSize = loadPageSize(storage, tableId.value);
-        pg.sort = null; pg.dir = null;
-      }, { flush: 'sync' });
-      // 2026-12-08：q().view / q().chip2 也进依赖——深链或页签切回时按链接里的视图重新取数
-      watch([tabKey, () => app.booted, () => q().reason, () => q().status, () => q().view, () => q().chip2, () => (hasPeriod.value ? null : q().period)], () => { pg.page = Number(q().p) > 0 ? Number(q().p) : 1; reload(); }, { immediate: true });
-      watch([() => app.book, period], () => { pg.page = 1; if (q().p) T.setQuery({ p: null }); reload(); });   // 换账簿 / 本模块期间：回到第 1 页
-      watch(() => T.active.value, on => { if (on && dirty && app.booted) load(false); });
-      // 深链带期间（如月结清单「卡住 N」→ OA）：把目标模块的期间切到链接期间（'all' = 全部期间），再从页签参数里去掉
-      //   11-26 13:38：没有期间的模块（OA / 发票 / 闭环）不切期间；链接期间只随 reason/status 跳转筛选保留在页签参数里，否则去掉
-      watch(() => q().period, v => { if (v == null || v === '') return; if (hasPeriod.value) { setModulePeriod(modKey, v === 'all' ? '' : v); T.setQuery({ period: null }); } else if (!(q().reason || q().status)) T.setQuery({ period: null }); }, { immediate: true });
-      watch([() => q().reason, () => q().status], ([a, b]) => { if (!hasPeriod.value && !a && !b && q().period) T.setQuery({ period: null }); });
-      // 搜索：paged 走服务端 keyword（300ms 防抖），否则本地过滤
-      let kwTimer = null;
-      watch(() => T.search.value, v => {
-        if (!tab.value.paged) return;
-        clearTimeout(kwTimer);
-        kwTimer = setTimeout(() => { if ((v || '') !== pg.keyword) { pg.keyword = v || ''; pg.page = 1; T.setQuery({ p: null }); reload(); } }, 300);
-      });
-
-      const kpis = kpisRaw; const chips2 = chips2Raw;
       // 2026-12-25：筛选片顺序 = 后端给的固定顺序（_facets 已按配置排），用户拖动调整后按本地保存的顺序重排
       const chipOrder = ref(loadChipOrder(storage, def.name));
       const chips = computed(() => applyChipOrder(chipsRaw.value, chipOrder.value));
@@ -332,17 +229,6 @@ export function definePage(def) {
       }
       function onChipDragEnd() { chipDrag.value = null; }
       const lead = computed(() => (tab.value.lead ? safe(() => tab.value.lead(st.data || {}, allRowsRaw.value, ctx()), null) : null));
-      const rows = computed(() => {
-        let r = allRowsRaw.value;
-        if (tab.value.paged) return r;          // 服务端已筛选、切页
-        const k = kpis.value.find(x => x.key === kpiKey.value); if (k && k.filter) r = r.filter(k.filter);
-        const c = chips.value.find(x => x.key === chipKey.value); if (c && c.filter) r = r.filter(c.filter);
-        const c2 = chips2.value.find(x => x.key === chip2Key.value); if (c2 && c2.filter) r = r.filter(c2.filter);
-        const s = T.search.value; if (s) r = r.filter(x => matchText(x, s));
-        return r;
-      });
-      const total = computed(() => (tab.value.paged ? Number((st.data && st.data.total) || 0) : rows.value.length));
-      const pages = computed(() => (tab.value.paged ? Number((st.data && st.data.pages) || 1) : 1));
       const countText = computed(() => {
         if (tab.value.countText) return safe(() => tab.value.countText(st.data || {}, rows.value, ctx()), '');
         if (tab.value.paged) return `本页 ${rows.value.length} 条 / 共 ${total.value} 条`;
@@ -439,29 +325,7 @@ export function definePage(def) {
         openRow(hit);
       }, { immediate: true });
 
-      function selectTab(k) { tabKey.value = k; kpiKey.value = null; chipKey.value = null; chip2Key.value = null; pg.page = 1; closeDrawer(); T.setQuery({ tab: k === tabs[0].key ? null : k, kpi: null, chip: null, chip2: null, p: null, open: null }); }
-      function onKpi(k) {
-        if (k.to) { navigate(k.to.key, k.to.query || {}); return; }
-        kpiKey.value = kpiKey.value === k.key ? null : k.key; T.setQuery({ kpi: kpiKey.value, p: null });
-        if (tab.value.paged) { pg.page = 1; reload(); }
-      }
-      /** 第一维筛选片：切换流程类型时把依附于它的第二维一并清掉，避免残留隐形筛选 */
-      function onChip(c) {
-        chipKey.value = chipKey.value === c.key ? null : c.key;
-        chip2Key.value = null;   // 2026-12-08：第二维（转账方向）依附于第一维，第一维一变就失效
-        T.setQuery({ chip: chipKey.value, chip2: null, p: null });
-        if (tab.value.paged) { pg.page = 1; reload(); }
-      }
-      /** 第二维筛选片：与第一维互不清除（流程类型 × 方向可以同时生效） */
-      function onChip2(c) {
-        chip2Key.value = chip2Key.value === c.key ? null : c.key; T.setQuery({ chip2: chip2Key.value, p: null });
-        if (tab.value.paged) { pg.page = 1; reload(); }
-      }
-      function onPage(p) { pg.page = p; T.setQuery({ p: p > 1 ? p : null, open: null }); closeDrawer(); reload(); }
-      function onSize(n) { pg.pageSize = n; savePageSize(storage, tableId.value, n); pg.page = 1; T.setQuery({ p: null }); reload(); }
-      function onSort(s) { pg.sort = s.dir ? (s.fields || [s.key]).join(',') : null; pg.dir = s.dir || null; pg.page = 1; T.setQuery({ p: null }); reload(); }
-
-      // 2026-12-15：批量动作可按行过滤（如批量重新回写只处理勾选中有 rewrite15 的凭证）——when 写在页面 writes 里
+      // 批量动作可按行过滤，when 写在页面的 writes 里。
       async function askWrite(key, list, prefillArg) {
         if (confirm.busy) { toast('上一项操作仍在执行，请稍后再试', 'warn'); return; }
         let rowsIn = list || [];
@@ -1003,7 +867,7 @@ export function definePage(def) {
           // 2026-12-10：写成功后先丢掉本模块所有缓存页签的数据，再强制重取当前页签。
           //   否则切回别的页签（load 走 cache 命中）看到的还是写之前的行 —— 典型表现就是
           //   「上传完发票，回凭证页那行还写着待上传发票」，非重开一次抽屉不可。
-          loader.clear();
+          clearCache();
           await load(true);
           // 2026-12-08：写成功后换掉抽屉里的行快照 —— 否则行级按钮的 when 用的还是旧状态，
           //   「生成凭证草稿」在已经生成过之后仍然挂着（用户反馈第 1 条）。
@@ -1046,7 +910,7 @@ export function definePage(def) {
               || (Array.isArray(head.drafts) && head.drafts.length === 1 ? (head.drafts[0] || {}).id : null);
             if (one) openDraftPop(one);
           }
-          loader.clear();
+          clearCache();
           await load(true);
           refreshDrawer();
           try { window.dispatchEvent(new CustomEvent('wb:write-done', { detail: { key: c.key } })); } catch (e) { /* ignore */ }
@@ -1123,12 +987,10 @@ export function definePage(def) {
       onMounted(() => window.addEventListener('wb:write-draft', onWriteDraftEvent));
       onMounted(() => window.addEventListener('wb:cell-link', onCellLink));
       onBeforeUnmount(() => {
-        loader.cancel();
         closeDrawer();
         window.removeEventListener('keydown', onKey);
         window.removeEventListener('wb:write-draft', onWriteDraftEvent);
         window.removeEventListener('wb:cell-link', onCellLink);
-        clearTimeout(kwTimer);
       });
 
       return { def, tabs, tabKey, tab, st, kpiKey, chipKey, chip2Key, kpis, lead, chips, chips2, rows, allRows: allRowsRaw, columns, pageWrites, rowWrites, rowActions, runRowAction, batchWrites, chipWrites, askChipWrite, sumLabel, errText, errState,

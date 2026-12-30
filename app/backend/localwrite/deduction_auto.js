@@ -38,13 +38,18 @@ const DEFAULT_LIMIT = 40;
  * 候选票（按开票日期升序，先算老的）
  * @param {string[]} [only] 只算这些票号（上传链用：刚上传的票只算自己，不扫全库）
  */
-function candidates(db, R, limit, only) {
+function candidates(db, R, limit, only, proId) {
   // 2026-12-27：90 等「优先不抵扣但先过易税」票种同样纳入候选（先按 selectType=0 算，失败再回退 1）
   const types = [...((R.deduction || {}).deductibleTypes || []), ...((R.deduction || {}).preferNonDeductibleTypes || [])].map(String);
   const uniqTypes = [...new Set(types)];
   if (!uniqTypes.length) return [];
   const ph = uniqTypes.map(() => '?').join(',');
+  const statuses = require('../domain/rules/labels').yishuiStatuses('canDeduct', R);
   const nos = Array.isArray(only) ? [...new Set(only.map(String).filter(Boolean))] : [];
+  if (Array.isArray(only) && !nos.length) return [];
+  const project = proId ? [String(proId)] : [];
+  const scope = project.length ? ' AND l.pro_id=?' : '';
+  const guard = nos.length ? '' : require('./upload_tasks').excludePending(db, 'l.inv_no');
   const inNos = nos.length ? ` AND l.inv_no IN (${nos.map(() => '?').join(',')})` : '';
   const rows = db.prepare(`SELECT l.id AS lineId, l.inv_no AS invNo, l.inv_type AS invType, l.tax_cents AS taxCents,
       l.pro_id AS proId, l.source_invoice_id AS ysInvoiceId, l.operate_status AS operateStatus,
@@ -53,12 +58,12 @@ function candidates(db, R, limit, only) {
    WHERE l.deduction_cents IS NULL
      AND IFNULL(l.tax_cents,0) > 0
      AND l.inv_type IN (${ph})
-     AND IFNULL(l.operate_status,'') IN ('01','05')
+     AND IFNULL(l.operate_status,'') IN (${statuses.map(() => '?').join(',')})${scope}${guard}
      AND IFNULL(l.source_invoice_id,'') <> ''
      AND EXISTS (SELECT 1 FROM invoice i WHERE i.invoice_no = l.inv_no
                   AND IFNULL(i.deduction_status,'') <> 'confirmed')${inNos}
    ORDER BY IFNULL(l.billing_date,'') , l.id
-   LIMIT ?`).all(...types, ...nos, limit);
+   LIMIT ?`).all(...uniqTypes, ...statuses, ...project, ...nos, limit);
   const seen = new Set();
   return rows.filter(r => (seen.has(r.lineId) ? false : (seen.add(r.lineId), true)));
 }
@@ -84,7 +89,7 @@ async function run(opt = {}) {
 
   const dB = dbm.open(c);
   let cands;
-  try { cands = candidates(dB, R, limit, opt.invNos); } finally { try { dB.close(); } catch (e) { /* ignore */ } }
+  try { cands = candidates(dB, R, limit, opt.invNos, opt.proId); } finally { try { dB.close(); } catch (e) { /* ignore */ } }
   out.candidates = cands.length;
   if (!cands.length) { out.note = '没有待算抵扣额的票'; return out; }
 
@@ -129,7 +134,7 @@ async function run(opt = {}) {
     }
 
     const st = r && r.status;
-    if (st === 'verified' || (r && r.noop)) {
+    if (st === 'verified' || st === 'noop') {
       let ded = r && r.verify && r.verify.readback ? r.verify.readback.deductionCents : null;
       // 幂等命中（DUPLICATE_VERIFIED）时网关返回的 view 不带 verify，只能回 outbox 记录取回读值。
       // 这种情况真实存在：上一轮已经算成功但本地回写失败、或人工先跑过一次。
@@ -143,7 +148,7 @@ async function run(opt = {}) {
         items.push({ invNo: cand.invNo, result: 'verified-no-value', outboxId: r.outboxId || null });
         continue;
       }
-      writeBack(cand, ded, opt.operator || 'sync');
+      writeBack(cand, ded, opt.operator || 'sync', opt.invoiceId);
       out.verified++;
       out.writtenCents += Number(ded);
       items.push({ invNo: cand.invNo, invType: cand.invType, result: st === 'verified' ? 'verified' : 'noop', deductionCents: Number(ded), outboxId: r.outboxId || null, ...(r.fellBack ? { selectType: '1', fellBack: true } : {}) });
@@ -181,14 +186,16 @@ async function run(opt = {}) {
 }
 
 /** 回写：易税明细行 + 票面（confirmed 的票一律不动） */
-function writeBack(cand, dedCents, operator) {
+function writeBack(cand, dedCents, operator, invoiceId = null) {
   return withWriteTx(db => {
     const ts = now();
-    db.prepare('UPDATE yishui_invoice_line SET deduction_cents=?, fetched_at=? WHERE id=?')
-      .run(Number(dedCents), ts, cand.lineId);
+    const line = db.prepare(`UPDATE yishui_invoice_line SET deduction_cents=?, fetched_at=?
+      WHERE id=? AND inv_no=? AND pro_id IS ? AND source_invoice_id=?`)
+      .run(Number(dedCents), ts, cand.lineId, cand.invNo, cand.proId, cand.ysInvoiceId);
+    if (!line.changes) throw new Error('明细归属已变化，停止抵扣额回写');
     db.prepare(`UPDATE invoice SET deductible_cents=?, deduction_status='pending', updated_at=?
-      WHERE invoice_no=? AND IFNULL(deduction_status,'')<>'confirmed'`)
-      .run(Number(dedCents), ts, cand.invNo);
+      WHERE invoice_no=? AND (? IS NULL OR id=?) AND IFNULL(deduction_status,'')<>'confirmed'`)
+      .run(Number(dedCents), ts, cand.invNo, invoiceId, invoiceId);
   });
 }
 

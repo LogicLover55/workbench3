@@ -14,17 +14,31 @@
 | 场景 | 原来的表现 | 修改和验收点 |
 | --- | --- | --- |
 | A 已缓存，切到 B，再在 B 返回前切回 A | A 命中缓存直接返回，B 的迟到数据或错误能覆盖 A | [pageLoader.js](../frontend/src/lib/pageLoader.js) 每次加载都更新请求序号。命中缓存立即结束加载，旧请求不能改数据、错误、分页或新请求的加载状态。失效只丢弃回包，不中止服务器任务。 |
+| OA 深链切换账簿、业务月份或目标行 | 旧缓存键未区分深链的账簿和目标行 | [usePageQuery.js](../frontend/src/lib/usePageQuery.js) 用同一份查询快照构造请求和缓存键。筛选与路由同时触发的相同请求合并，越界页码命中缓存后也按服务端返回的页码修正。 |
 | 关闭再打开同一行，或写后重拉 | 旧详情响应能覆盖新数据 | [useRowDrawer.js](../frontend/src/lib/useRowDrawer.js) 负责打开、刷新和关闭。响应同时核对打开状态、行键与版本号。刷新优先取新行，离开筛选范围后仍可用详情更新链路。 |
 | 切换列键相同的两张表 | 新表首个请求沿用了旧排序、每页行数，列显隐也能串表 | [useTableColumns.js](../frontend/src/lib/useTableColumns.js) 负责排序、列显隐和持久化。切换表时同步清空表头排序，页面在首个请求前恢复本表分页配置。 |
 | 勾选一行，刷新后同一行已不可选 | 复选框变灰，批量操作仍拿到这条记录 | [useTableSelection.js](../frontend/src/lib/useTableSelection.js) 按当前表的行键和可选条件重算选择。全选只影响已显示的行，保留范围外仍有资格的选择。仅重建数组不重复通知，同键换了行对象会通知。批量表应提供稳定、唯一的 `rowKey`。 |
 | 从抽屉打开确认框，在面板内按一次 Esc | 面板先关闭，按键继续传到页面，使抽屉也关闭 | [ConfirmPanel.js](../frontend/src/components/ConfirmPanel.js) 在面板内截住 Esc，忙时禁用取消。[页面](../frontend/src/pages/_page.js) 的键盘处理也检查忙碌状态，重复确认和替换正在执行的操作会被拦住。页签失活、长任务主动收起仍按原流程处理。 |
 | 连续对两批记录打开同一个确认动作 | 旧预演能覆盖新金额，金额未返回时空输入也可通过 | 页面按预演版本丢弃迟到结果和错误。确认前检查金额、候选和刷新说明是否就绪。 |
-| 批量暂存和生成凭证预演 | 忙时仍可点击遮罩或取消，重复确认缺少方法级保护 | [BatchConfirm.js](../frontend/src/components/BatchConfirm.js) 复用原弹层样式和无参数的确认、取消事件。遮罩、取消、Esc 和确认均检查忙碌状态，写入方法再次检查。 |
+| 批量暂存和生成凭证预演 | 忙时仍可点击遮罩或取消，已暂存行仍可能被勾选 | [BatchConfirm.js](../frontend/src/components/BatchConfirm.js) 复用原弹层样式和无参数的确认、取消事件。遮罩、取消、Esc 和确认均检查忙碌状态，写入方法再次检查。转账批次清除已暂存行，切单后丢弃旧预演。 |
 
 公开版 `frontend/src` 未找到原生 `confirm()` 调用。重复的自制弹层来自 [委托付款](../frontend/src/pages/EntrustPay.js) 和 [转账批次](../frontend/src/components/TransferDocBatch.js)。两页通过插槽保留原有金额复输、日期、草稿提示和预演明细。通用写操作继续走 `ConfirmPanel` 与 `WriteButton`，前端防连点仍需配合服务端幂等校验。
 
-## 后续拆分与样式
+## 查询和展示边界
 
-保留 `definePage(def)`、`useTab()` 和本地 ES 模块。下一步可把 `_page.js` 的 `whereOf`、`pgParams`、期间和搜索监听集中到 `usePageQuery`，由它生成供请求和缓存键共用的查询快照。切账簿、改期间、换筛选和深链恢复各测一次页码和排序。[DataTable](../frontend/src/components/DataTable.js) 仍负责键盘和分批渲染，特殊业务列可先用已有 `cell-<列键>` 插槽。
+保留 `definePage(def)`、`useTab()` 和本地 ES 模块。每个页面创建独立的 `usePageQuery`，负责范围、状态卡、两级筛选、期间、页码、每页条数、排序、搜索和缓存。切换第一维或范围时清空第二维。服务端分页使用 300 毫秒搜索防抖，全量列表直接在本地筛选。隐藏页签切账簿或期间时只记录需要刷新，恢复后按最新条件加载。
 
-本次未改 CSS。后续可在 [base.css](../frontend/src/styles/base.css) 中集中维护 `.wb-btn[data-variant]` 的默认、主要、弱化、危险和禁用态。标签先共用 `.wb-badge[data-tone]`，保留业务含义和可见文字。空态统一为主提示和可选辅助说明，表格保留原有 `td` 与 `colspan`。用 [mockup.css](../frontend/src/theme/mockup.css) 现有的 `--wb-cell-px`、`--wb-cell-py` 控制两档密度，局部表格只覆盖这两个变量。核对窄屏、长标签、空列表和抽屉表格，独立的 `print-view.css` 另用固定纸宽样张校验。
+[`_page.js`](../frontend/src/pages/_page.js) 保留页面组装、筛选片拖动、详情展示和写入流程。[DataTable](../frontend/src/components/DataTable.js) 负责单元格、键盘导航和分批渲染，特殊业务列沿用 `cell-<列键>` 插槽。同步结果面板展示执行结果，保留独立的关闭和后续操作。
+
+## 样式核对
+
+[mockup.css](../frontend/src/theme/mockup.css) 定义间距和颜色变量，[base.css](../frontend/src/styles/base.css) 维护组件规则。下表内边距按上下、左右排列。
+
+| 核对位置 | 预期 |
+| --- | --- |
+| 普通、主要、弱化、危险按钮和范围切换 | 共享 `--wb-btn-padding`，默认 5px、12px。禁用危险按钮悬停仍为灰色。 |
+| 状态标签、单据副行标签、批次调整标签 | 副行共用状态标签的等待、阻断和弱化配色。副行与批次调整标签都用 0、5px 的行内间距，调整标签保留原边框。 |
+| 空页面和空表格 | 主提示与辅助文字分开，空表格按可见列加选择列计算 `colspan`，长提示可换行。 |
+| 表头、正文和抽屉明细 | 常规单元格 9px、12px，紧凑及抽屉明细 5px、8px。项目专用列仍可单独设宽。 |
+
+已用 Chrome 159 加载仓库内 Vue、表格、确认组件和两份 CSS，量取常规、紧凑及抽屉间距，检查禁用按钮悬停、提示配色及 240px 宽空表的长文本换行。也在只读预览中核对了总览、单据搜索、发票和凭证页面的切换。打印页继续单独加载 `print-view.css`，本次未改纸张、页边距和分页规则，未验证实体打印样张。

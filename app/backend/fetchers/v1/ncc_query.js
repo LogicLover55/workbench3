@@ -32,7 +32,10 @@ function books() {
 }
 function resolveBook(arg) {
   const list = books();
-  if (!arg) return list.find(b => b.key === "proj_a") || list[0];
+  if (!arg) {
+    const { defaultSnapshotBook } = require("../../domain/rules/bookScope");
+    return defaultSnapshotBook(require("../../app/config").load().books, list);
+  }
   const hit = list.find(b => b.key === arg || b.label === arg || b.pk === arg);
   if (!hit) throw new Error(`未知账簿: ${arg}（可用: ${list.map(b => b.key).join("/")}）`);
   return hit;

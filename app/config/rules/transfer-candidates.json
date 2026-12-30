@@ -1,0 +1,27 @@
+{
+  "note": "转账源表和已发台账的候选识别。先分主体再匹配项目，电力未命中时不回落到建工。候选键与账簿键可不同，不能据此授予发起权限。",
+  "projects": [
+    { "key": "proj_a", "label": "松岭", "pattern": "松岭" },
+    { "key": "proj_bdl", "label": "电力竹溪", "pattern": "竹溪", "powerOnly": true },
+    { "key": "proj_b", "label": "竹溪", "pattern": "竹溪" },
+    { "key": "proj_c", "label": "梅园", "pattern": "新岭|梅园" },
+    { "key": "proj_e43", "label": "枫林43MW", "pattern": "枫林旗泽林43MW|枫林.*43MW" }
+  ],
+  "patterns": {
+    "withdrawn": "撤回|驳回",
+    "socialHeader": "合计|单位名称",
+    "payrollFile": "工资结算汇总单",
+    "laborFile": "茗和",
+    "payrollHeader": "^(金额|序号|岗位工资|人数合计|结算员|合计)$",
+    "travelTitle": "-([^-\\d]+(?:部|机关|中心|分公司)(?:\\([^)]*\\))?)-([\\d,.]+)元",
+    "travelDepartment": "部|机关",
+    "travelProject": "松岭|竹溪|新岭|梅园|枫林"
+  },
+  "kinds": {
+    "social": { "label": "社保费", "pattern": "社保" },
+    "salary": { "label": "工资", "pattern": "工资|派遣" },
+    "fuel": { "label": "车辆燃油", "pattern": "燃油|高速" },
+    "lease": { "label": "车辆租赁", "pattern": "租赁" },
+    "travel": { "label": "差旅", "pattern": "差旅" }
+  }
+}

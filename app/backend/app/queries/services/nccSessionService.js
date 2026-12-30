@@ -20,6 +20,7 @@ const fs = require('../support/fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('../support/deny').child_process;
+const { contextBook } = require('../../../domain/rules/bookScope');
 
 const API_DIR = require('../../../lib/selfpaths').nccApiDir(process.env.NCC_API_DIR);
 const SESSION_FILE = path.join(API_DIR, 'ncc_session.json');
@@ -27,16 +28,12 @@ const SESSION_FILE = path.join(API_DIR, 'ncc_session.json');
 /** NCC 会话无操作失效时长（小时），超过就认为需要重新借 */
 const STALE_HOURS = 8;
 
-function books() {
-  try {
-    const cfg = ({ books: require('../support/config').booksConfig().books });
-    return cfg.books || [];
-  } catch (e) { return []; }
-}
-
 function pkOf(book) {
-  const b = books().find(x => x.key === book);
-  return (b && b.pk) || '';
+  try {
+    const registry = require('../support/config').booksConfig();
+    const key = contextBook(registry, book);
+    return (key && registry.books.find(b => b.key === key)?.pk) || '';
+  } catch (e) { return ''; }
 }
 
 /** 会话文件现状（不判断能否真用，只给年龄与来源） */
@@ -60,15 +57,15 @@ function info() {
  * @param {{book?:string, timeoutMs?:number}} opt
  * @returns {{ok:boolean, ms:number, log:string, info:object}}
  */
-function refresh({ book = (require('../configView').defaultBook() || 'proj_a'), timeoutMs = 180000 } = {}) {
+function refresh({ book, timeoutMs = 180000 } = {}) {
   const t0 = Date.now();
+  const pk = pkOf(book);
+  if (!pk) return { ok: false, ms: 0, log: '账簿未启用或缺少 NCC 账簿 PK，已跳过刷新', info: info() };
   const script = path.join(API_DIR, 'session.js');
   if (!fs.existsSync(script)) {
     return { ok: false, ms: 0, log: `找不到会话脚本：${script}`, info: info() };
   }
-  const pk = pkOf(book);
-  const args = [script];
-  if (pk) args.push('--pk', pk);
+  const args = [script, '--pk', pk];
   const r = spawnSync(process.execPath, args, {
     encoding: 'utf8', timeout: timeoutMs, windowsHide: true, cwd: API_DIR,
   });

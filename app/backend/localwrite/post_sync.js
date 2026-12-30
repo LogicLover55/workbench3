@@ -12,7 +12,7 @@
  *      collect/attach 内部有网关 IO 与 CDP，放主服务进程会拖慢页面响应；
  *   ③ 状态写 job_run（job_key='post_sync'），一个 jobId 贯穿，可查询、可回看；
  *   ④ 串行锁：同一时刻只跑一条收尾链（易税 4s 节流下并发会互相打架）；
- *   ⑤ 超时自愈：running 超过 STALE_MINUTES 分钟判定中断并标 failed，避免永久占锁。
+ *   ⑤ 超时自愈：超过 STALE_MINUTES 分钟检查执行进程，存活时保留占位。
  *
  * 语义变化（2026-12-09 用户确认）：POST /api/sync/daily 返回时，台账与单据状态已是最新
  * （recalc 仍在前台跑完），但采集/抵扣额/附件仍在后台补 —— 不再等于"票都采完了"。
@@ -26,48 +26,77 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const dbm = require('../repo/db');
-const { cfg } = require('./_core');
+const { cfg, withWriteTx } = require('./_core');
 
 const JOB_KEY = 'post_sync';
 const STALE_MINUTES = 30;
 const VERSION = 'post-sync-v2';   // v2（2026-12-11）：加 ⑤ 借款单收款信息补抓
 
-function openW(c) { return dbm.open(c, { write: true }); }
+function readDetail(row) {
+  try { return JSON.parse(row.detail_json) || {}; } catch (_) { return {}; }
+}
 
-/** 合并写一份 detail（不整段覆盖，保留 options 等既有键） */
-function patchDetail(db, runId, patch) {
-  const row = db.prepare('SELECT detail_json FROM job_run WHERE id=?').get(runId);
-  if (!row) return;
-  let cur = {};
-  try { cur = JSON.parse(row.detail_json || '{}') || {}; } catch (_) { cur = {}; }
-  db.prepare('UPDATE job_run SET detail_json=? WHERE id=?')
-    .run(JSON.stringify({ ...cur, ...patch }).slice(0, 60000), runId);
+/** 只传递结果中明确成功的源。缺失或损坏的结果不默认扩大到双源。 */
+function tailSources(results) {
+  const out = {};
+  for (const key of ['oa', 'yishui']) {
+    const value = results?.[key];
+    if (value && typeof value === 'object' && !Array.isArray(value) && value.ok !== false && value.failed !== true) out[key] = {};
+  }
+  return out;
+}
+
+function tailHealItems(results, options) {
+  const items = ['yishuiLines', 'derivedDrift'];
+  // 每日自愈在补跑收尾前已经恢复过上传队列，嵌套调用不再领取同一批待办。
+  if (!options?.fromSelfHeal && Object.keys(tailSources(results)).length) items.unshift('uploadQueue');
+  return items;
+}
+
+/** 结果与终态同时写入；过期子进程不得改写已结束的记录。 */
+function finish(db, id, status, detail) {
+  let json = JSON.stringify(detail);
+  if (json.length > 60000) {
+    json = JSON.stringify({ ...detail, result: { warn: '收尾结果过长，请核对各步骤记录' } });
+  }
+  db.prepare(`UPDATE job_run SET status=?, finished_at=datetime('now','localtime'), detail_json=?
+    WHERE id=? AND job_key=? AND status='running'`).run(status, json, id, JOB_KEY);
+}
+
+function executorAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) return true;
+  // 信号 0 仅检查进程是否存在。无权查看时不能推定执行进程已退出。
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; }
 }
 
 /** 超时遗留的 running 判中断（进程被保活脚本杀掉/崩溃时不会自己回写） */
 function staleCleanup(db) {
   const rows = db.prepare(`SELECT id, detail_json FROM job_run
     WHERE job_key=? AND status='running' AND started_at < datetime('now','localtime',?)`).all(JOB_KEY, `-${STALE_MINUTES} minutes`);
+  let cleaned = 0;
   for (const r of rows) {
-    let cur = {};
-    try { cur = JSON.parse(r.detail_json || '{}') || {}; } catch (_) { cur = {}; }
-    db.prepare(`UPDATE job_run SET status='failed', finished_at=datetime('now','localtime'), detail_json=? WHERE id=?`)
-      .run(JSON.stringify({ ...cur, interrupted: true, reason: `执行超过 ${STALE_MINUTES} 分钟未回写，判定中断（下一轮同步会自然重试）` }).slice(0, 60000), r.id);
+    const cur = readDetail(r);
+    if (executorAlive(cur.executor?.pid)) continue;
+    finish(db, r.id, 'failed', { ...cur, interrupted: true, reason: `超过 ${STALE_MINUTES} 分钟未回写，请核对执行结果` });
+    cleaned++;
   }
-  return rows.length;
+  return cleaned;
+}
+
+function finishRun(id, status, patch) {
+  return withWriteTx(db => {
+    const row = db.prepare("SELECT detail_json FROM job_run WHERE id=? AND job_key=? AND status='running'").get(id, JOB_KEY);
+    if (!row) return false;
+    finish(db, id, status, { ...readDetail(row), ...patch });
+    return true;
+  });
 }
 
 function markFailed(runId, reason) {
-  if (!runId) return;
-  let db;
   try {
-    db = openW(cfg());
-    const r = db.prepare("SELECT status FROM job_run WHERE id=?").get(runId);
-    if (!r || r.status !== 'running') return;   // 子进程已回写，不覆盖真实结论
-    db.prepare(`UPDATE job_run SET status='failed', finished_at=datetime('now','localtime') WHERE id=?`).run(runId);
-    patchDetail(db, runId, { reason });
+    finishRun(runId, 'failed', { reason });
   } catch (_) { /* 兜底失败不再抛：主流程已返回，这里只影响留痕 */ }
-  finally { if (db) { try { db.close(); } catch (_) {} } }
 }
 
 /**
@@ -111,10 +140,8 @@ async function runTail({ results = {}, options = {} } = {}) {
   }
 
   // ③' 2026-12-22：等「上传后自动链」队列跑完再往下走。
-  //   附件抓取里的 invoice_upload.upload 用 post_upload_auto.kick() 只入内存队列（不 await），
-  //   而收尾链是独立子进程（job-runner），runTail 返回后进程就退出 —— 队列里
-  //   「采集 → 明细 → 补销方 → 抵扣」会随进程消失。ERP-ID0063 就是如此：
-  //   附件上传建票后 seller_name 一直空，列表对方单位只能回落到标题的「未确定」。
+  //   新库已在挂票时登记任务。退出前等待正在执行的步骤，避免留下外部结果未知的任务。
+  //   旧库仍使用进程内队列，更需要等到执行结束。
   // 上传已入队后，抓取仍可能在写附件状态或审计时抛错。不能用返回统计推断队列为空。
   if (results.oa) {
     try {
@@ -175,14 +202,13 @@ async function runTail({ results = {}, options = {} } = {}) {
   }
 
   // ⑥' 链路自愈巡检（2026-12-22）：先自愈再质检（⑦ 看到的就是修复后的状态）。
-  //   ① 已采集但本地无易税明细行的票 → 只读易税补抓明细（采集按钮/抵扣候选都依赖明细行）；
-  //   ② 派生状态/异常漂移 → 自动重算修复并复查。
-  //   只做工作台自身能力内的事（只读易税 + 本地重算），不写外部业务数据；测试进程跳过。
+  //   普通收尾先恢复已登记的上传待办。外部结果不明的任务交给人工核对。
+  //   再只读易税补抓明细、重算并复查派生状态。测试进程跳过。
   if (process.env.NODE_TEST_CONTEXT) {
     selfHealNote = '测试进程不做链路自愈（NODE_TEST_CONTEXT），已跳过';
   } else try {
     selfHeal = await require('./self_heal').run({
-      items: ['yishuiLines', 'derivedDrift'], operator: opt.operator || 'sync-bg', fromTail: true,
+      items: tailHealItems(results, opt), operator: opt.operator || 'sync-bg', fromTail: true,
     });
   } catch (e) {
     selfHealNote = `链路自愈未执行：${e.message}`;
@@ -232,6 +258,7 @@ function summarize(t) {
     uploadAuto: t.uploadAuto || null,
     selfHeal: t.selfHeal ? {
       fixed: t.selfHeal.fixed || 0, remaining: t.selfHeal.remaining || 0, errorCount: t.selfHeal.errorCount || 0,
+      uploadQueue: num(t.selfHeal.items?.uploadQueue, ['fixed', 'remaining', 'review', 'error']),
       yishuiLines: t.selfHeal.items && t.selfHeal.items.yishuiLines ? { found: t.selfHeal.items.yishuiLines.found, fixed: t.selfHeal.items.yishuiLines.fixed, remaining: t.selfHeal.items.yishuiLines.remaining } : null,
       derivedDrift: t.selfHeal.items && t.selfHeal.items.derivedDrift ? { driftBefore: t.selfHeal.items.derivedDrift.driftBefore, fixed: t.selfHeal.items.derivedDrift.fixed, driftAfter: t.selfHeal.items.derivedDrift.driftAfter } : null,
       message: t.selfHeal.alert ? t.selfHeal.alert.message : null,
@@ -247,28 +274,34 @@ function summarize(t) {
  * 后台任务入口（由 bin/job-runner.js 在子进程里调用）
  * runId 从环境变量传入 —— job-runner 只认 job_key，参数只能靠 env 带
  */
-async function run(runId, recoveryResults) {
-  const id = Number(runId) || null;
-  const c = cfg();
-  let options = {};
-  if (id) {
-    let db;
-    try {
-      db = openW(c);
-      const row = db.prepare('SELECT detail_json FROM job_run WHERE id=?').get(id);
-      if (row && row.detail_json) {
-        const d = JSON.parse(row.detail_json) || {};
-        options = d.options || {};
+async function run(runId) {
+  const id = Number(runId);
+  const refused = warn => ({ status: 'failed', detail: { warn } });
+  if (!Number.isSafeInteger(id) || id <= 0) return refused('收尾任务缺少有效占位编号');
+  // 在任何可能的外部操作前记录执行者。此后若崩溃，外部结果未知，不盲目重跑。
+  let options;
+  try {
+    options = withWriteTx(db => {
+      const row = db.prepare("SELECT detail_json FROM job_run WHERE id=? AND job_key=? AND status='running'").get(id, JOB_KEY);
+      if (!row) return null;
+      const d = readDetail(row);
+      if (d.executor) return null;
+      const results = tailSources(d.options?.results);
+      if (d.executor !== null || !Object.keys(results).length) {
+        finish(db, id, 'failed', { ...d, reason: '收尾任务缺少可核实的来源或占位信息' });
+        return null;
       }
-    } catch (_) { options = {}; }
-    finally { if (db) { try { db.close(); } catch (_) {} } }
-  }
+      d.executor = { pid: process.pid, startedAt: new Date().toISOString() };
+      db.prepare('UPDATE job_run SET detail_json=? WHERE id=?').run(JSON.stringify(d), id);
+      return { ...d.options, results };
+    });
+  } catch (e) { return refused(`领取收尾任务失败：${e.message}`); }
+  if (!options) return refused('收尾任务已领取、已结束或来源不明，未执行');
 
   const t0 = Date.now();
   let out, status = 'ok';
   try {
-    const results = id ? options.results : recoveryResults;
-    out = await runTail({ results: results || { oa: {}, yishui: {} }, options });
+    out = await runTail({ results: options.results, options });
   } catch (e) {
     out = { collectAuto: null, collectAutoNote: `收尾链整体失败：${e.message}`, deductionAuto: null, deductionAutoNote: null, attachGrab: null, attachGrabNote: null, uploadAuto: null, uploadAutoNote: null, loanPayee: null, loanPayeeNote: null, passengerAuto: null, passengerAutoNote: null, selfHeal: null, selfHealNote: null };
     status = 'failed';
@@ -282,60 +315,48 @@ async function run(runId, recoveryResults) {
     warn: notes.length ? notes.join('；').slice(0, 500) : null,
   };
 
-  if (id) {
-    let db;
-    try {
-      db = openW(c);
-      const r = db.prepare("SELECT status FROM job_run WHERE id=?").get(id);
-      if (r && r.status === 'running') {
-        db.prepare("UPDATE job_run SET status=?, finished_at=datetime('now','localtime') WHERE id=?").run(status, id);
-      }
-      patchDetail(db, id, { result: detail });
-    } catch (_) { /* 留痕失败不影响业务结论 */ }
-    finally { if (db) { try { db.close(); } catch (_) {} } }
-  }
+  try {
+    if (!finishRun(id, status, { result: detail })) return refused('收尾任务占位已结束，请核对实际执行结果');
+  } catch (e) { return refused(`收尾结果未能保存，请核对：${e.message}`); }
 
   return { status, detail, ...out };
 }
 
-/**
- * 提交后台收尾链（主服务进程里调用，立即返回）
- * 返回 { accepted, jobId, ... }；busy=true 表示上一轮还没跑完，本轮跳过（下一轮自然接上）
- */
+/** 前台、后台与自愈共用占位。补跑资格检查和插入必须同属一个 BEGIN IMMEDIATE。 */
+function reserve(optionsOrPlan) {
+  try {
+    return withWriteTx(db => {
+      const staleCleaned = staleCleanup(db);
+      const running = db.prepare("SELECT id, started_at FROM job_run WHERE job_key=? AND status='running' ORDER BY id DESC LIMIT 1").get(JOB_KEY);
+      if (running) return {
+        accepted: false, busy: true, jobId: running.id, startedAt: running.started_at, staleCleaned,
+        reason: '上一轮收尾链仍在执行，本轮跳过',
+      };
+      const plan = typeof optionsOrPlan === 'function' ? optionsOrPlan(db) : { options: optionsOrPlan };
+      if (!plan.options) return { accepted: false, ...plan };
+      const options = { dailyRunId: null, ...plan.options, results: tailSources(plan.options.results) };
+      if (!Object.keys(options.results).length) return { accepted: false, reason: '没有可收尾的成功来源' };
+      const detail = JSON.stringify({ kind: 'sync-tail', version: VERSION, options, executor: null, at: new Date().toISOString() });
+      if (detail.length > 20000) return { accepted: false, error: '收尾选项过长，无法安全保存' };
+      const r = db.prepare(`INSERT INTO job_run (job_key, trigger, status, started_at, detail_json)
+        VALUES (?,?, 'running', datetime('now','localtime'), ?)`)
+        .run(JOB_KEY, options.trigger || 'manual', detail);
+      return { accepted: true, jobId: Number(r.lastInsertRowid), prevStatus: plan.prevStatus };
+    });
+  } catch (e) {
+    return { accepted: false, error: `提交收尾链失败：${e.message}` };
+  }
+}
+
+/** 提交后台收尾链（主服务进程里调用，立即返回） */
 function submit(options = {}) {
-  const c = cfg();
   if (process.env.NODE_TEST_CONTEXT) {
     return { accepted: false, skipped: true, reason: '测试上下文不启动后台收尾链' };
   }
-
-  let db;
-  let jobId = null, busy = null, stale = 0;
-  try {
-    db = openW(c);
-    db.exec('BEGIN IMMEDIATE');
-    stale = staleCleanup(db);
-    const running = db.prepare("SELECT id, started_at FROM job_run WHERE job_key=? AND status='running' ORDER BY id DESC LIMIT 1").get(JOB_KEY);
-    if (running) {
-      busy = { jobId: running.id, startedAt: running.started_at };
-    } else {
-      const detail = { kind: 'sync-tail', version: VERSION, options, at: new Date().toISOString() };
-      const r = db.prepare(`INSERT INTO job_run (job_key, trigger, status, started_at, detail_json)
-        VALUES (?,?, 'running', datetime('now','localtime'), ?)`)
-        .run(JOB_KEY, options.trigger || 'manual', JSON.stringify(detail).slice(0, 20000));
-      jobId = Number(r.lastInsertRowid);
-    }
-    db.exec('COMMIT');
-  } catch (e) {
-    try { db.exec('ROLLBACK'); } catch (_) { /* 事务可能已自动回滚 */ }
-    return { accepted: false, error: `提交后台收尾链失败：${e.message}` };
-  } finally { if (db) { try { db.close(); } catch (_) {} } }
-
-  if (busy) {
-    return {
-      accepted: false, busy: true, jobId: busy.jobId, startedAt: busy.startedAt, staleCleaned: stale,
-      reason: '上一轮收尾链仍在执行，本轮跳过（已采的票幂等，下一轮同步自然接上）',
-    };
-  }
+  const c = cfg();
+  const reserved = reserve(options);
+  if (!reserved.accepted) return reserved;
+  const { jobId } = reserved;
 
   const logPath = path.join(c.root, 'post_sync.log');
   let fd = null;
@@ -401,4 +422,4 @@ function status(query = {}) {
   } finally { db.close(); }
 }
 
-module.exports = { submit, run, runTail, status, summarize, VERSION, JOB_KEY, STALE_MINUTES };
+module.exports = { submit, reserve, run, runTail, tailSources, tailHealItems, status, summarize, VERSION, JOB_KEY, STALE_MINUTES };

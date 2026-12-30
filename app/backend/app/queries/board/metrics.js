@@ -3,7 +3,7 @@
  * 单项目驾驶舱 · 指标目录（2026-12-20 阶段 4）
  *
  * 7 个指标（§4.5）：contract.total / invoice.total / cost.total / ar.balance / ap.balance / funds.total / plan.exec
- * 累计口径：自账套 periodFrom（或首个有数据期间）至 asOf（默认最近有数据的期间）。
+ * 累计口径：自首个有数据期间至 asOf（默认最近有数据的期间）。
  * 数据来源：
  *   合同额 / 分税率合同额 / 目标成本 ← v3_project_profile（项目维护）
  *   开票 ← yishui_sales_line（按 tax_rate 分组；book 为空的行按 pro_name 归属）
@@ -13,6 +13,7 @@
  */
 const num = v => { const n = Number(v); return Number.isFinite(n) ? Math.round(n) : 0; };
 const isCode = c => /^\d+$/.test(String(c || ''));
+const { balances, leavesOf } = require('../../../domain/rules/dashboard');
 
 function normRateBp(rate) {
   const r = Number(rate);
@@ -48,12 +49,6 @@ function loadBalance(db, book, from, to) {
     return db.prepare('SELECT subject_code, subject_name, period, debit_cents, credit_cents FROM ncc_balance WHERE book=? AND period>=? AND period<=?').all(book, from, to).filter(r => isCode(r.subject_code));
   } catch (e) { return []; }
 }
-/** 只取末级科目（编码不是任何其他科目编码的前缀）—— 余额表同时有父子层级，直接求和会翻倍 */
-function leavesOf(rows) {
-  const codes = [...new Set(rows.map(r => String(r.subject_code)))];
-  return rows.filter(r => { const c = String(r.subject_code); return !codes.some(o => o !== c && o.startsWith(c)); });
-}
-const startsWithAny = (c, prefixes) => prefixes.some(p => c.startsWith(p));
 
 function loadSales(db, book, from, to, cfg) {
   let rows = [];
@@ -83,7 +78,7 @@ function rangeOf(db, book, asOf) {
 }
 
 /** 汇总一个账套的驾驶舱数据（纯读） */
-function projectData(db, cfg, { book, asOf } = {}) {
+function projectSnapshot(db, cfg, { book, asOf } = {}) {
   if (!book) { const e = new Error('缺少账簿（book）'); e.code = 'PARAM_INVALID'; throw e; }
   const range = rangeOf(db, book, asOf);
   const from = range.from, to = range.to;
@@ -92,21 +87,17 @@ function projectData(db, cfg, { book, asOf } = {}) {
   if (profile) { try { derived = require('../../../domain/rules/projectProfile').computeProfile(profile).derived; } catch (e) { derived = null; } }
 
   const bal = from && to ? loadBalance(db, book, from, to) : [];
-  const leaves = leavesOf(bal);
-  const sumD = pred => leaves.filter(r => pred(String(r.subject_code))).reduce((a, r) => a + num(r.debit_cents), 0);
-  const sumC = pred => leaves.filter(r => pred(String(r.subject_code))).reduce((a, r) => a + num(r.credit_cents), 0);
-  const netD = pred => leaves.filter(r => pred(String(r.subject_code))).reduce((a, r) => a + num(r.debit_cents) - num(r.credit_cents), 0);
-
-  const costCents = sumD(c => c.startsWith('5501'));
-  const expenseCents = sumD(c => c.startsWith('6602') || c.startsWith('6603'));
-  const taxSurchargeCents = sumD(c => c.startsWith('6403'));
+  const accounts = balances(bal, cfg.rules);
+  const costCents = accounts.cost.totalCents;
+  const expenseCents = accounts.expense.totalCents;
+  const taxSurchargeCents = accounts.taxSurcharge.totalCents;
   const costTotalCents = costCents + expenseCents + taxSurchargeCents;
-  const receivedCents = sumD(c => startsWithAny(c, ['1004', '1005', '1012']));
-  const paidCents = sumC(c => startsWithAny(c, ['1002', '1004', '1005', '1012']));
-  const fundsCents = netD(c => startsWithAny(c, ['1001', '1002', '1004', '1005', '1012']));
-  const arBalanceCents = netD(c => c.startsWith('1122'));
-  const apBalanceCents = -netD(c => c.startsWith('2202'));
-  const taxPayableCents = -netD(c => c.startsWith('2221'));
+  const receivedCents = accounts.received.totalCents;
+  const paidCents = accounts.paid.totalCents;
+  const fundsCents = accounts.funds.totalCents;
+  const arBalanceCents = accounts.arBalance.totalCents;
+  const apBalanceCents = accounts.apBalance.totalCents;
+  const taxPayableCents = accounts.taxPayable.totalCents;
 
   const sales = from && to ? loadSales(db, book, from, to, cfg) : [];
   let invTotal = 0, invNoTax = 0, invTax = 0; const byRate = new Map();
@@ -169,7 +160,7 @@ function projectData(db, cfg, { book, asOf } = {}) {
     { key: 'plan.exec', label: '资金计划结算额', valueCents: plan.settleCents, caliberId: 'K-79' },
   ];
 
-  return {
+  const data = {
     book, from, to, months: range.periods,
     contract: { inclCents: contractIncl, exclCents: derived ? derived.contractExclCents : 0, taxCents: derived ? derived.contractTaxCents : 0, byRate: contractByRate, rateProgress },
     invoice: { totalCents: invTotal, noTaxCents: invNoTax, taxCents: invTax, byRate: [...byRate.values()].sort((a, b) => b.rateBp - a.rateBp), rows: sales.length },
@@ -180,14 +171,17 @@ function projectData(db, cfg, { book, asOf } = {}) {
     plan, metrics,
     profileMissing: !profile,
   };
+  return { data, accounts };
+}
+
+function projectData(db, cfg, params) {
+  return projectSnapshot(db, cfg, params).data;
 }
 
 /** 构成（compose）：返回 { totalCents, groups:[{key,label,valueCents}], sumCents, diffCents } */
 function compose(db, cfg, { book, metric, by, asOf } = {}) {
-  const data = projectData(db, cfg, { book, asOf });
-  const from = data.from, to = data.to;
-  const bal = from && to ? loadBalance(db, book, from, to) : [];
-  const leaves = leavesOf(bal);
+  const { data, accounts } = projectSnapshot(db, cfg, { book, asOf });
+  const to = data.to;
   let totalCents = 0; const groups = [];
   const pushGroup = (key, label, valueCents) => {
     const hit = groups.find(g => g.key === key);
@@ -203,36 +197,27 @@ function compose(db, cfg, { book, metric, by, asOf } = {}) {
     for (const g of data.invoice.byRate) pushGroup(`rate-${g.rateBp}`, g.label, g.inclCents);
   } else if (metric === 'cost.total') {
     totalCents = data.costTotalCents;
-    const labelOf = r => {
-      const c = String(r.subject_code), name = String(r.subject_name || '');
-      const seg = name.split('\\').filter(Boolean);
-      if (c.startsWith('5501')) return '成本 · ' + (seg[1] || seg[0] || c.slice(0, 6));
-      if (c.startsWith('6602') || c.startsWith('6603')) return '费用 · ' + (seg[1] || seg[0] || c.slice(0, 6));
-      if (c.startsWith('6403')) return '税金及附加';
-      return '其他';
-    };
-    for (const r of leaves) {
-      const c = String(r.subject_code);
-      if (!(c.startsWith('5501') || c.startsWith('6602') || c.startsWith('6603') || c.startsWith('6403'))) continue;
-      const label = labelOf(r);
-      pushGroup(label, label, num(r.debit_cents));
+    for (const kind of ['cost', 'expense', 'taxSurcharge']) {
+      for (const { row, valueCents } of accounts[kind].items) {
+        const seg = String(row.subject_name || '').split('\\').filter(Boolean);
+        const name = seg[1] || seg[0] || String(row.subject_code).slice(0, 6);
+        const label = kind === 'taxSurcharge' ? '税金及附加' : (kind === 'cost' ? '成本 · ' : '费用 · ') + name;
+        pushGroup(label, label, valueCents);
+      }
     }
   } else if (metric === 'ar.balance' || metric === 'ap.balance') {
-    const pre = metric === 'ar.balance' ? '1122' : '2202';
-    totalCents = metric === 'ar.balance' ? data.arBalanceCents : data.apBalanceCents;
+    const account = metric === 'ar.balance' ? accounts.arBalance : accounts.apBalance;
+    totalCents = account.totalCents;
     const byMonth = new Map();
-    for (const r of leaves) {
-      if (!String(r.subject_code).startsWith(pre)) continue;
-      const v = metric === 'ar.balance' ? num(r.debit_cents) - num(r.credit_cents) : num(r.credit_cents) - num(r.debit_cents);
-      byMonth.set(r.period, (byMonth.get(r.period) || 0) + v);
+    for (const { row, valueCents } of account.items) {
+      byMonth.set(row.period, (byMonth.get(row.period) || 0) + valueCents);
     }
     for (const [p, v] of [...byMonth.entries()].sort()) pushGroup(p, p, v);
   } else if (metric === 'funds.total') {
     totalCents = data.fundsCents;
-    for (const r of leaves) {
-      const c = String(r.subject_code);
-      if (!startsWithAny(c, ['1001', '1002', '1004', '1005', '1012'])) continue;
-      pushGroup(c, `${c} ${String(r.subject_name || '').split('\\').pop()}`, num(r.debit_cents) - num(r.credit_cents));
+    for (const { row, valueCents } of accounts.funds.items) {
+      const c = String(row.subject_code);
+      pushGroup(c, `${c} ${String(row.subject_name || '').split('\\').pop()}`, valueCents);
     }
   } else if (metric === 'plan.exec') {
     totalCents = data.plan.settleCents;

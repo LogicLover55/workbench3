@@ -57,32 +57,40 @@ function yishuiOf(bookKey) {
   if (!bookKey) return null;
   const cfgMod = require('../app/config').load();
   const list = (cfgMod.books && cfgMod.books.books) || [];
-  const b = list.find(x => x.key === bookKey);
+  const b = list.find(x => x.key === bookKey && x.inScope);
   const y = (b && b.yishui) || {};
   return y.proId ? { proId: String(y.proId), deptId: y.deptId ? String(y.deptId) : null, proName: y.proName || null } : null;
 }
 
-/**
- * 上传完成后的自动链路（2026-12-08 用户口径）：
- * 票已进易税池 → 采集到项目 → 抓明细行回本地 → 算抵扣额，全部自动，不等下轮同步/预检。
- * 后台异步（kick 不 await）：易税写 ≥4 秒/票，不能让上传请求挂几十秒。
- * 失败只进审计与返回的 auto 字段，不回滚已成功的上传。
- */
-function autoAfterUpload(docOrVoucher, invNos, operator) {
-  const nos = (invNos || []).map(String).filter(Boolean);
-  if (!nos.length) return { queued: false, reason: '本次没有新建/命中的票' };
-  const bookKey = docOrVoucher.project || docOrVoucher.book || null;
-  const y = yishuiOf(bookKey);
-  if (!y) {
-    return { queued: false, reason: `账簿「${bookKey || '空'}」未配置易税项目（books.json#yishui.proId），需人工到易税采集` };
-  }
-  try {
-    return require('./post_upload_auto').kick({ invNos: nos, ...y, operator: operator || 'web' });
-  } catch (e) {
-    return { queued: false, reason: `自动采集未启动：${String(e.message || e).slice(0, 160)}` };
-  }
+// 保存关联时一并登记待办。旧库没有新表时保留原有内存队列，并在上传结果中明确提示。
+function prepareAuto(db, book, rows, operator) {
+  const invNos = rows.map(s => s.invNo).filter(Boolean);
+  if (!invNos.length) return { reason: '本次没有可处理的票' };
+  const target = yishuiOf(book);
+  if (!target) return { reason: '账簿未启用或未配置易税项目，请人工核对' };
+  const tasks = require('./upload_tasks');
+  const opt = { invNos, ...target, operator: operator || 'web' };
+  if (!tasks.installed(db)) return { opt };
+  return { opt, recorded: tasks.record(db, rows, { book, ...target }, operator) };
 }
 
+function autoAfterUpload({ opt, recorded, reason }) {
+  if (!opt) return { queued: false, reason };
+  const queue = require('./post_upload_auto');
+  try {
+    if (recorded) {
+      const { ids, review, done } = recorded;
+      const queued = ids.length > 0;
+      if (queued) queue.wake(ids);
+      const note = `上传后任务共 ${ids.length + review + done} 张，其中待处理 ${ids.length} 张、需核对 ${review} 张、已完成 ${done} 张`;
+      return { queued, durable: true, review, done, note, invNos: opt.invNos };
+    }
+    const result = queue.kick(opt);
+    return { ...result, durable: false, note: (result.note || result.reason) + '（未迁移 0029，进程退出将丢失内存任务）' };
+  } catch (e) {
+    return { queued: !!recorded, durable: !!recorded, reason: '自动采集未启动：' + String(e.message || e).slice(0, 160) };
+  }
+}
 // ---------------------------------------------------------------- 发票仓储（照抄 2.1 invoiceRepo）
 
 function findByNo(db, no) {
@@ -223,7 +231,7 @@ async function upload(opt) {
 
   const doc = withWriteTx(db => db.prepare('SELECT * FROM oa_document WHERE id=?').get(oaId));
   if (!doc) throw err('NOT_FOUND', `单据不存在：${oaId}`);
-  if (doc.business_scope !== 'in_scope') throw err('PARAM_INVALID', '范围外单据不允许上传');
+  if (doc.business_scope !== require('../app/config').load().rules.status.inScopeCode) throw err('PARAM_INVALID', '范围外单据不允许上传');
 
   const formType = opt.formType === 'form' ? 'form' : 'normal';
 
@@ -275,7 +283,7 @@ async function upload(opt) {
    */
   const conflicts = [];
   const accepted = [];
-  withWriteTx(db => {
+  const pendingAuto = withWriteTx(db => {
     for (const s of rec.saved) {
       // vanished 凭证（NCC 已删）不算「已挂过」，否则票永远上不了车
       const others = doc.project ? db.prepare(`SELECT DISTINCT v.book, v.fiscal_year, v.period, v.voucher_no
@@ -306,6 +314,7 @@ async function upload(opt) {
       after: { invoices: accepted, formType, yishuiSaved: !!rec.res.saved, conflicts },
       operator: opt.operator || 'web',
     });
+    return prepareAuto(db, doc.project, accepted, opt.operator);
   });
 
   // 单据挂了票，凭证挂票关系同步补齐（否则凭证详情看不到票号、环节链停在「待上传发票」）。
@@ -319,7 +328,7 @@ async function upload(opt) {
   }
 
   // 2026-12-08：票一入易税池就地自动「采集 → 抓明细 → 算抵扣额」（后台，不等下轮同步）
-  const auto = autoAfterUpload(doc, accepted.map(s => s.invNo), opt.operator);
+  const auto = autoAfterUpload(pendingAuto);
 
   return {
     apply: true, oaId, docNo: doc.doc_no, formType, sizeBytes: buf.length, file: rec.relPath,
@@ -331,8 +340,9 @@ async function upload(opt) {
       ? `已跳过 ${conflicts.length} 张属于其他项目的票：` + conflicts.map(c => `${c.invNo}（${c.where.join('、')}）`).join('；') + '。'
       : '')
       + (rec.res.saved
-        ? '已上传易税并保存入池；采集到项目 + 算抵扣额已自动排队'
+        ? '已上传易税并保存入池'
         : '易税已识别但未保存入池（重复上传或接口限频），可稍后在易税「待保存」里确认')
+      + '。' + (auto.note || auto.reason)
       + (vlink.ok ? '' : '（凭证挂票关系重算失败：' + vlink.error + '，可在凭证页点「重新核对」）'),
   };
 }
@@ -429,7 +439,7 @@ async function uploadToVoucher(opt) {
 
   const ts = now();
   const linked = [];
-  withWriteTx(db => {
+  const pendingAuto = withWriteTx(db => {
     for (const s of rec.saved) {
       const r = db.prepare(`INSERT INTO invoice_voucher_relation
         (invoice_id,voucher_id,relation_source,confidence,matched_by,rule_version,confirmed,writeback_status,created_at,updated_at)
@@ -441,10 +451,11 @@ async function uploadToVoucher(opt) {
       operationType: 'invoice_upload_voucher', objectType: 'voucher', objectId: String(vid),
       before: null, after: { invoices: rec.saved, linked, yishuiSaved: !!rec.res.saved }, operator: opt.operator || 'web',
     });
+    return prepareAuto(db, v.book, rec.saved, opt.operator);
   });
 
   // 2026-12-08：无单据凭证上传的票同样自动「采集 → 抓明细 → 算抵扣额」（项目取凭证所属账簿）
-  const auto = autoAfterUpload({ book: v.book }, rec.saved.map(s => s.invNo), opt.operator);
+  const auto = autoAfterUpload(pendingAuto);
 
   return {
     apply: true, ok: true,
@@ -453,11 +464,11 @@ async function uploadToVoucher(opt) {
     invoices: rec.saved, linked, yishuiSaved: !!rec.res.saved,
     auto,
     note: (rec.res.saved ? '已上传易税并保存入池' : '易税已识别但未保存入池（重复上传或接口限频）') +
-      '；发票只挂在凭证上（本凭证无单据）；采集到项目 + 算抵扣额已自动排队',
+      '。发票只挂在凭证上（本凭证无单据）。' + (auto.note || auto.reason),
   };
 }
 
 module.exports = {
   upload, uploadToVoucher, MAX_BYTES,
-  _internal: { recognizePdf, upsertFromOcr, linkFile, linkOaInvoice, _setExecFileForTest, UPLOAD_SCRIPT },
+  _internal: { recognizePdf, upsertFromOcr, linkFile, linkOaInvoice, prepareAuto, autoAfterUpload, _setExecFileForTest, UPLOAD_SCRIPT },
 };

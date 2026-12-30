@@ -5,6 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const client = require("../../../vendor/skills/ncc-voucher-entry/ncc_api/client.js");
 const q = require("./ncc_query.js");
+const { snapshotBook } = require("../../domain/rules/bookScope");
 const core = require("./lib/core.cjs");   // P0：业务错误识别 / 空结果熔断 / 守卫写
 
 const LASTDAY = { "01": 31, "02": 28, "03": 31, "04": 30, "05": 31, "06": 30, "07": 31, "08": 31, "09": 30, "10": 31, "11": 30, "12": 31 };
@@ -31,7 +32,7 @@ function buildParam(bpk, year, m, endDate) {
 
 (async () => {
   const now = new Date();
-  const book = process.argv[2] || "proj_a";
+  const b = snapshotBook(require("../../app/config").load().books, q.books(), process.argv[2]);
   const year = process.argv[3] || String(now.getFullYear());
   const m = process.argv[4] || pad(now.getMonth() + 1);
   // 当月取今天，历史月取月末
@@ -39,7 +40,6 @@ function buildParam(bpk, year, m, endDate) {
   const asOf = isCurrent ? today() : `${year}-${m}-${LASTDAY[m]}`;
   const endDate = `${asOf} 23:59:59`;
 
-  const b = q.resolveBook(book);
   const p = buildParam(b.pk, year, m, endDate);
   const r = await client.post("/nccloud/gl/accountrep/accbalquery.do", p.busiParamJson,
     { busiaction: "科目余额表-查询", appcode: "20023005", tabid: "" });

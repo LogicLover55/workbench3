@@ -27,7 +27,7 @@ const rt = require('../gateway/runtime');
 
 const VERSION = 'collect-auto-v1';
 const DEFAULT_LIMIT = 20;
-const COLLECTED = ['05', '10', '15', '18', '20', '25'];   // 与 catalog.js#COLLECTED 同口径
+const { yishuiStatuses } = require('../domain/rules/labels');
 
 /** 白名单：project 键 → 易税项目（proId/deptId） */
 function bookMap(c) {
@@ -76,7 +76,7 @@ function bmByProId(books, proId) {
 /** 候选票（按 id 升序，先处理老的） */
 function candidates(db, limit, scope = cfg().rules.status.inScopeCode) {
   return db.prepare(`${CANDIDATE_SELECT}
-   WHERE IFNULL(i.collection_status,'') <> 'collected'
+   WHERE IFNULL(i.collection_status,'') <> 'collected'${require('./upload_tasks').excludePending(db, 'i.invoice_no')}
    GROUP BY i.id
    HAVING hasInScope
    ORDER BY i.id
@@ -85,6 +85,7 @@ function candidates(db, limit, scope = cfg().rules.status.inScopeCode) {
 
 function resolveProject(cand, books, direct, opt) {
   if (cand.id == null) return { reason: '本地没有对应票面，请核对上传结果后重试' };
+  if (opt.invoiceId != null && opt.invoiceId !== cand.id) return { reason: '原票面已变化，请核对' };
   if (!String(cand.invNo ?? '').trim()) return { reason: '本地票号为空，请核对票面' };
   if (cand.duplicateNo) return { reason: '本地同号存在多张票面，请核对票种和项目' };
   if (cand.linkCount && !cand.hasInScope) return { reason: '关联单据不在业务范围内，请核对项目' };
@@ -100,7 +101,7 @@ function resolveProject(cand, books, direct, opt) {
 }
 
 /** listinfo 与 goodsList 都可能一票多行。只接受目标项目唯一源行，或唯一尚未归项目的已保存行。 */
-async function probe(invNo, proId, codes) {
+async function probe(invNo, proId, codes, collected) {
   const { rowsByInvoiceNo, lookupByInvoiceNo } = require('../gateway/adapters/yishui_real');
   let rows = await rowsByInvoiceNo(invNo);
   if (!rows.length) {
@@ -135,7 +136,7 @@ async function probe(invNo, proId, codes) {
   const row = candidates[0];
   const saved = codes?.[row.operateStatus]?.stage === 'saved';
   if (!target.length && (row.proId || !saved)) return { reason: '易税票据归属与目标项目不符或无法确认，需核对' };
-  if (!saved && !COLLECTED.includes(row.operateStatus)) return { reason: '易税票据状态不支持自动采集，需核对' };
+  if (!saved && !collected.includes(row.operateStatus)) return { reason: '易税票据状态不支持自动采集，需核对' };
   return row;
 }
 
@@ -173,6 +174,7 @@ async function run(opt = {}) {
     out.enabled = true;
   }
 
+  const collected = yishuiStatuses('collected', c.rules);
   for (const cand of cands) {
     const skip = reason => {
       out.skipped++;
@@ -182,7 +184,7 @@ async function run(opt = {}) {
     if (reason) { skip(reason); continue; }
 
     let row;
-    try { row = await probe(cand.invNo, bm.proId, c.rules?.yishuiStatus?.codes); } catch (e) {
+    try { row = await probe(cand.invNo, bm.proId, c.rules.yishuiStatus.codes, collected); } catch (e) {
       out.failed++; out.items.push({ invNo: cand.invNo, result: 'probe-failed', reason: String(e.message).slice(0, 160) }); continue;
     }
     if (!row) { out.skipped++; out.items.push({ invNo: cand.invNo, result: 'not-in-pool', reason: '易税查不到这张票（还没入池/OCR 未完成），下轮再试' }); continue; }
@@ -190,7 +192,7 @@ async function run(opt = {}) {
     if (!row.ysInvoiceId) { out.skipped++; out.items.push({ invNo: cand.invNo, result: 'no-ys-id', reason: '易税返回缺票据 ID，不猜' }); continue; }
 
     // 已采集：只补齐本地标记
-    if (COLLECTED.includes(String(row.operateStatus))) {
+    if (collected.includes(String(row.operateStatus))) {
       // 2026-12-09 修：dry-run 只报不写。此前 dry-run 也会走 writeBack，
       // 预演一次就把票标成 collected 并写 yishui_id，与 dryRun 契约相反
       // （实测：797 单预演即被误标为已采集）。dry-run 一律不落库。

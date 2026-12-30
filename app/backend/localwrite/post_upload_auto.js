@@ -16,7 +16,8 @@
  *   ③ deduction —— 只对本次票算抵扣额。抵扣额仍只认易税结果（R-01 不变），易税不给就照旧报缺。
  *
  * 调度：
- *   kick() 不 await —— 上传接口用。易税写有 ≥4000ms 节流，单票全链路约 8~10 秒，
+ *   wake(ids) 在关联事务提交后执行，recover() 捡起中断任务。旧库使用 kick()。
+ *   kick() 不 await —— 易税写有 ≥4000ms 节流，单票全链路约 8~10 秒，
  *                     不能让 HTTP 请求挂几十秒（前端会以为卡死）。
  *   run()  可 await —— 同步/脚本内上传用。子进程退出前必须跑完，否则任务随进程消失。
  * 互斥：模块级串行链，两次上传不会并发抢易税节流租约。
@@ -25,6 +26,7 @@
 const { withWriteTx, logOperation, cfg } = require('./_core');
 const rt = require('../gateway/runtime');
 const dbm = require('../repo/db');
+const tasks = require('./upload_tasks');
 
 const VERSION = 'post-upload-auto-v1';
 
@@ -33,6 +35,67 @@ const pending = new Map();      // `proId|deptId` → { meta, nos:Set }：同项
 let flushScheduled = false;
 let errorGroups = 0;           // 上次 drain 后出错的批次数，不留存票号或异常原文
 let oneRoundImpl = oneRound;    // 测试可替换（不碰外部）
+
+async function performUploadStep(job) {
+  const c = cfg();
+  const db = dbm.open(c);
+  try {
+    if (!tasks.validTarget(db, job, c)) return { review: '票面、关联或目标项目已变化，请核对' };
+  } finally { db.close(); }
+  const opt = {
+    invNos: [job.inv_no], proId: job.pro_id, deptId: job.dept_id || null,
+    operator: job.operator, invoiceId: job.invoice_id,
+  };
+  switch (job.step) {
+    case 'collect': {
+      const out = await require('./collect_auto').run(opt);
+      const result = out.items.length === 1 && out.items[0].result;
+      if (result === 'collected' || result === 'already-collected') return;
+      if (['probe-failed', 'not-in-pool', 'no-ys-id'].includes(result)) return { retry: '易税尚未返回可采集的票' };
+      return { review: '采集未核实，请核对归属、开关和网关记录' };
+    }
+    case 'details': {
+      const out = await ingestLines(opt.invNos, opt.proId);
+      if (!out.lines) return { retry: '目标项目尚未查到明细' };
+      return;
+    }
+    case 'parties': {
+      const out = await require('./invoice_parties').fillByNos(opt.invNos, opt);
+      if (out.failed || out.missing) return { retry: '购销方信息未能核实' };
+      return;
+    }
+    case 'deduction': {
+      const out = await require('./deduction_auto').run(opt);
+      if (out.failed || out.blocked || out.verified !== out.candidates) return { review: '抵扣额未核实，请核对网关记录' };
+      return;
+    }
+    case 'recalc': {
+      const docIds = docIdsOf(opt.invNos);
+      if (docIds.length) require('./sync').recalc({ docIds, apply: true });
+      return;
+    }
+    default: return { review: '未识别的步骤' };
+  }
+}
+
+async function processSaved(ids) {
+  const empty = { fixed: 0, remaining: 0, review: 0 };
+  if (rt.inTestRunner()) return { ...empty, skipped: true };
+  const counts = withWriteTx(db => tasks.installed(db) && tasks.summary(db));
+  if (!counts || counts.remaining === counts.review) return { ...empty, ...(counts || {}) };
+  try { rt.ensureLocal(cfg()); } catch (_) { /* 下方统一报告，保留任务 */ }
+  if (!rt.isLive()) return { fixed: 0, ...counts, error: '网关未启用，保留上传任务' };
+  return tasks.processTasks({ tx: withWriteTx, perform: performUploadStep, ids });
+}
+
+// 与兼容队列共用串行链，子进程 drain 能观察到提交之后追加的工作。
+function wake(ids) {
+  const job = chain.then(() => processSaved(ids));
+  chain = job.then(out => { if (out.incomplete || out.error) errorGroups++; }, () => { errorGroups++; });
+  return job;
+}
+
+function recover() { return wake(); }
 
 /** 入队执行，返回本轮结果（同步/脚本内上传用，可 await） */
 function run(opt = {}) {
@@ -138,7 +201,7 @@ async function oneRound(opt = {}) {
 
   // ② 明细行回抓落库（只读易税；失败不影响 ③ 对已有行的票继续算）
   try {
-    out.ingest = await ingestLines(invNos);
+    out.ingest = await ingestLines(invNos, opt.proId);
   } catch (e) {
     out.errors.push(`明细行回抓失败：${String(e.message || e).slice(0, 200)}`);
   }
@@ -146,14 +209,14 @@ async function oneRound(opt = {}) {
   // ②' 补票面购销方：易税 OCR 只回购方名称，销方与税号恒空（2.1 同款问题）。
   //     易税发票库有 salesTaxName/salesTaxNo/purchaserTax，只读回读补空列，已有值不覆盖。
   try {
-    out.parties = await require('./invoice_parties').fillByNos(invNos, { operator });
+    out.parties = await require('./invoice_parties').fillByNos(invNos, { operator, proId: opt.proId });
   } catch (e) {
     out.errors.push(`补购销方失败：${String(e.message || e).slice(0, 200)}`);
   }
 
   // ③ 算抵扣额
   try {
-    out.deduction = await require('./deduction_auto').run({ invNos, operator });
+    out.deduction = await require('./deduction_auto').run({ invNos, operator, proId: opt.proId });
   } catch (e) {
     out.errors.push(`算抵扣额失败：${String(e.message || e).slice(0, 200)}`);
   }
@@ -191,7 +254,7 @@ async function oneRound(opt = {}) {
  * 只读查易税，把本次票的明细行按同步同一套 upsert 落库。
  * 与同步的唯一差别是「只取这几张票」，字段口径完全一致（金额单位：分）。
  */
-async function ingestLines(invNos) {
+async function ingestLines(invNos, onlyProject) {
   if (!invNos.length) return { lines: 0 };
   const c = cfg();
   const { rowsByInvoiceNo } = require('../gateway/adapters/yishui_real');
@@ -214,6 +277,7 @@ async function ingestLines(invNos) {
     if (!rows.length) { notes.push(`${no} 易税无行（未入池）`); continue; }
     for (const r of rows) {
       const pid = r.proId == null ? '' : String(r.proId);
+      if (String(r.invNo ?? '') !== String(no) || (onlyProject && pid !== String(onlyProject))) continue;
       const m = proToBook.get(pid);
       if (!m || !m.inScope) { notes.push(`${no} 项目 ${pid || '空'} 不在白名单，未落库`); continue; }
       lines.push({
@@ -261,8 +325,9 @@ function buildNote(out) {  const parts = [];
 }
 
 module.exports = {
-  run, kick, drain, ingestLines, VERSION,
+  run, kick, drain, ingestLines, wake, recover, VERSION,
   _internal: {
+    performUploadStep,
     /** 测试：替换单轮执行体（不碰外部/不写库） */
     setOneRoundForTest(fn) { oneRoundImpl = fn || oneRound; },
     /** 测试：直接入队（绕过 inTestRunner 拦截，仅供队列语义测试） */

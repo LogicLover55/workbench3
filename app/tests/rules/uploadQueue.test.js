@@ -8,6 +8,32 @@ const { enqueueForTest, setOneRoundForTest, resetForTest } = queue._internal;
 
 afterEach(resetForTest);
 
+test('易税回读不以同票唯一的其他源行代替指定行，项目或票号改变要停下', () => {
+  const { readbackRow } = require('../../backend/gateway/adapters/yishui_real');
+  const q = { invNo: 'mock', proId: 'P', ysInvoiceId: 'source' };
+  const row = { invoiceNumber: 'mock', invoiceId: 'source', id: 'unrelated', proId: 'P' };
+  const other = { ...row, invoiceId: 'other' };
+  assert.equal(readbackRow([other], q), null);
+  assert.equal(readbackRow([other, row], q), row);
+  assert.throws(() => readbackRow([row, row], q), /匹配多行/);
+  assert.throws(() => readbackRow([{ ...row, invoiceNumber: 'other' }], q), /票号/);
+  assert.throws(() => readbackRow([{ ...row, proId: 'Q' }], q), /项目/);
+});
+
+test('采集写前、写后和结果未知回读共用已采集配置，空响应不能判断未写入', () => {
+  const action = require('../../backend/gateway/catalog').get('yishui', 'collect');
+  const env = { cfg: { rules: { yishuiStatus: {
+    collected: ['custom'], codes: { start: { stage: 'saved' } },
+  } } } };
+  const rb = { operateStatus: 'custom' };
+  assert.equal(action.preDecide({}, rb, env).decision, 'noop');
+  assert.equal(action.verify({}, {}, rb, env).ok, true);
+  assert.equal(action.resolve({}, {}, rb, env).state, 'written');
+  assert.equal(action.preDecide({}, { operateStatus: 'unknown' }, env).decision, 'block');
+  assert.equal(action.resolve({}, {}, null, env).state, 'ambiguous');
+  assert.equal(action.resolve({}, {}, { operateStatus: 'start' }, env).state, 'absent');
+});
+
 function mockCollect(t) {
   const core = require('../../backend/localwrite/_core');
   const rt = require('../../backend/gateway/runtime');
@@ -20,12 +46,13 @@ function mockCollect(t) {
   t.after(core.resetCfgCache);
   t.mock.method(require('../../backend/app/config'), 'load', () => ({
     books: { books: state.books },
-    rules: { status: { inScopeCode: 'in_scope' }, yishuiStatus: { codes: { '01': { stage: 'saved' } } } },
+    rules: { status: { inScopeCode: 'in_scope' }, yishuiStatus: require('../../config/rules/yishui-status.json') },
   }));
   t.mock.method(require('../../backend/repo/db'), 'open', () => ({
     close() {}, exec() {},
     prepare(sql) {
       return {
+        get: () => undefined,
         all: () => [{ id: 1, invNo: 'mock', project: 'test' }],
         run(...args) { if (/UPDATE\s+invoice\s+SET/i.test(sql)) state.updates.push(args[0]); },
       };
