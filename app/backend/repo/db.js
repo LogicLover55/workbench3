@@ -85,17 +85,26 @@ function ensureJobRunStatuses(db) {
   const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='job_run'").get();
   if (!row || !row.sql) return;                 // 没有 job_run 的库（最小测试库）不动
   if (/'partial'/.test(row.sql) && /'blocked'/.test(row.sql)) return;
-  let seq = null;
+  const foreignKeys = db.prepare('PRAGMA foreign_keys').get().foreign_keys;
+  if (foreignKeys) db.exec('PRAGMA foreign_keys=OFF');
   try {
-    const s = db.prepare("SELECT seq FROM sqlite_sequence WHERE name='job_run'").get();
-    if (s) seq = s.seq;
-  } catch (e) { /* 没有 sqlite_sequence 说明没建过自增序列 */ }
-  // v3_job_run 视图引用 job_run，DROP TABLE 时 SQLite 会因视图悬空报「no such table」，
-  // 先删视图、重建完表后按原 SQL 恢复（口径不变，仍只是 SELECT * FROM job_run）。
-  const view = db.prepare("SELECT sql FROM sqlite_master WHERE type='view' AND name='v3_job_run'").get();
-  db.exec('PRAGMA foreign_keys=OFF');
-  db.exec('BEGIN IMMEDIATE');
+    db.exec('BEGIN IMMEDIATE');
+  } catch (e) {
+    if (foreignKeys) db.exec('PRAGMA foreign_keys=ON');
+    throw e;
+  }
   try {
+    // 只重建已知的旧表。不能静默丢掉私有列或无法由 CREATE INDEX 还原的约束。
+    const fields = new Set(['id', 'job_key', 'trigger', 'status', 'started_at', 'finished_at', 'detail_json']);
+    const extra = db.prepare('PRAGMA table_xinfo(job_run)').all().filter(c => !fields.has(c.name));
+    if (extra.length) throw new Error('job_run 含未登记列，需先核对迁移：' + extra.map(c => c.name).join(', '));
+    const objects = db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name='job_run' AND type IN ('index','trigger') ORDER BY rowid").all();
+    if (objects.some(o => !o.sql) || db.prepare('PRAGMA foreign_key_list(job_run)').get()) {
+      throw new Error('job_run 含额外约束，需先核对迁移');
+    }
+    const seq = db.prepare("SELECT 1 FROM sqlite_master WHERE name='sqlite_sequence'").get()
+      ? db.prepare("SELECT seq FROM sqlite_sequence WHERE name='job_run'").get()?.seq : null;
+    const view = db.prepare("SELECT sql FROM sqlite_master WHERE type='view' AND name='v3_job_run'").get();
     if (view) db.exec('DROP VIEW IF EXISTS v3_job_run');
     db.exec(`CREATE TABLE job_run_new (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -111,6 +120,7 @@ function ensureJobRunStatuses(db) {
              SELECT id, job_key, trigger, status, started_at, finished_at, detail_json FROM job_run`);
     db.exec('DROP TABLE job_run');
     db.exec('ALTER TABLE job_run_new RENAME TO job_run');
+    for (const obj of objects) db.exec(obj.sql);
     db.exec('CREATE INDEX IF NOT EXISTS idx_jobrun ON job_run(job_key, started_at)');
     if (view) db.exec(view.sql);
     else db.exec('CREATE VIEW IF NOT EXISTS v3_job_run AS SELECT * FROM job_run');
@@ -122,7 +132,7 @@ function ensureJobRunStatuses(db) {
     try { db.exec('ROLLBACK'); } catch (_) { /* ignore */ }
     throw e;
   } finally {
-    try { db.exec('PRAGMA foreign_keys=ON'); } catch (_) { /* ignore */ }
+    if (foreignKeys) db.exec('PRAGMA foreign_keys=ON');
   }
 }
 
@@ -156,4 +166,4 @@ function rebuildInvoiceView(db) {
   db.exec(`CREATE VIEW v3_invoice AS SELECT ${baseCols.join(', ')}, ${passengerExpr} AS passenger, ${taxRateExpr} AS tax_rate FROM invoice i LEFT JOIN v3_invoice_ext ON v3_invoice_ext.invoice_id = i.id`);
 }
 
-module.exports = { open, migrate, checkV3Only };
+module.exports = { open, migrate, checkV3Only, ensureJobRunStatuses };

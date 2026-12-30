@@ -115,12 +115,16 @@ async function runTail({ results = {}, options = {} } = {}) {
   //   而收尾链是独立子进程（job-runner），runTail 返回后进程就退出 —— 队列里
   //   「采集 → 明细 → 补销方 → 抵扣」会随进程消失。ERP-ID0063 就是如此：
   //   附件上传建票后 seller_name 一直空，列表对方单位只能回落到标题的「未确定」。
-  if (attachGrab && attachGrab.uploaded) {
+  // 上传已入队后，抓取仍可能在写附件状态或审计时抛错。不能用返回统计推断队列为空。
+  if (results.oa) {
     try {
       const d = await require('./post_upload_auto').drain();
-      uploadAuto = { drained: !!(d && d.drained), uploaded: attachGrab.uploaded };
+      uploadAuto = { drained: d.drained, uploaded: attachGrab ? attachGrab.uploaded : null };
+      if (d.errorGroups) uploadAuto.errorGroups = d.errorGroups;
+      if (!d.drained) uploadAutoNote = '附件上传后的自动链达到等待轮次上限，仍有批次未完成';
+      else if (d.errorGroups) uploadAutoNote = `附件上传后的自动链有 ${d.errorGroups} 个批次报告异常，请核对处理结果`;
     } catch (e) {
-      uploadAutoNote = `附件上传后的自动链未等完：${e.message}（票已入库，下一轮同步会补销方税号）`;
+      uploadAutoNote = `附件上传后的自动链未等完：${e.message}，请核对采集与明细回抓结果`;
     }
   }
 
@@ -243,7 +247,7 @@ function summarize(t) {
  * 后台任务入口（由 bin/job-runner.js 在子进程里调用）
  * runId 从环境变量传入 —— job-runner 只认 job_key，参数只能靠 env 带
  */
-async function run(runId) {
+async function run(runId, recoveryResults) {
   const id = Number(runId) || null;
   const c = cfg();
   let options = {};
@@ -263,7 +267,8 @@ async function run(runId) {
   const t0 = Date.now();
   let out, status = 'ok';
   try {
-    out = await runTail({ results: options.results || { oa: {}, yishui: {} }, options });
+    const results = id ? options.results : recoveryResults;
+    out = await runTail({ results: results || { oa: {}, yishui: {} }, options });
   } catch (e) {
     out = { collectAuto: null, collectAutoNote: `收尾链整体失败：${e.message}`, deductionAuto: null, deductionAutoNote: null, attachGrab: null, attachGrabNote: null, uploadAuto: null, uploadAutoNote: null, loanPayee: null, loanPayeeNote: null, passengerAuto: null, passengerAutoNote: null, selfHeal: null, selfHealNote: null };
     status = 'failed';

@@ -22,6 +22,7 @@ const BOOKS_FILE = path.join(APP, 'config', 'books.json');
 const LIST = '/km/review/km_review_main/kmReviewMain.do?method=list&myflow=done&pageno=';
 const ROWSIZE = 100;
 const MAX_PAGES = 40;
+const REQUIRED_COLUMNS = 8; // 解析到文档状态列
 
 function loadBooks(file = BOOKS_FILE) {
   const j = JSON.parse(fs.readFileSync(file, 'utf-8'));
@@ -46,7 +47,7 @@ function classify(title, books) {
   return { project, category };
 }
 
-function parseRows(html, books) {
+function parseRows(html, books, strict = false) {
   const rows = [];
   // 每个数据行以 <tr + kmss_href="...fdId=xxx" 开头
   const re = /<tr\s+kmss_href="([^"]*fdId=([0-9a-f]{32}))"[\s\S]*?<\/tr>/g;
@@ -56,7 +57,7 @@ function parseRows(html, books) {
     const tds = [...block.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((x) => stripTags(x[1]));
     // tds[0]=checkbox, [1]=序号, [2]=主题, [3]=单据编号, [4]=发起人, [5]=创建时间, [6]=结束时间, [7]=文档状态, [8]=当前环节, [9]=当前处理人
     const title = tds[2] || '';
-    if (!title) continue;
+    if (!title || (strict && tds.length < REQUIRED_COLUMNS)) continue;
     const { project, category } = classify(title, books);
     rows.push({
       fdId, title,
@@ -68,6 +69,39 @@ function parseRows(html, books) {
       node: tds[8] || '',
       project, category,
     });
+  }
+  return rows;
+}
+
+/** 只认独立空表或仅含该表的页面，错误页里的布局空表不能作为翻页结束信号。 */
+function isEmptyList(html) {
+  if (/\bkmss_href\b/i.test(html)) return false;
+  const page = html.trim().replace(/^(?:<!doctype\s+html>\s*)?<html\b[^>]*>\s*(?:<head\b[^>]*>\s*<\/head>\s*)?<body\b[^>]*>([\s\S]*)<\/body>\s*<\/html>$/i, '$1');
+  const table = /^<table\b[^>]*>\s*(?:<thead\b[^>]*>([\s\S]*?)<\/thead>\s*)?(?:<tbody\b[^>]*>\s*<\/tbody>\s*)?<\/table>$/i.exec(page.trim());
+  if (!table) return false;
+  const header = (table[1] || '').trim();
+  if (!header) return true;
+  return !/<table\b/i.test(header) && (header.match(/<t[hd]\b/gi) || []).length >= REQUIRED_COLUMNS;
+}
+
+function parsePage(reply, p, books) {
+  const html = reply?.result?.value;
+  const ctx = `已办第${p}页`;
+  if (reply?.exceptionDetails || typeof html !== 'string' || !html.trim()) {
+    throw new store.ExtError('PARSE_FAILED', `OA${ctx}：请求失败或无响应内容`);
+  }
+  try {
+    store.assertOaList(html, ctx);
+  } catch (e) {
+    // 满页后的空表可以结束翻页。登录页、异常响应和未识别的数据行不能按空表处理。
+    if (p > 1 && e.code === 'PARSE_FAILED' && isEmptyList(html)) return [];
+    throw e;
+  }
+  // 即使链接丢了 fdId，它仍然是一条待解析的数据行。
+  const marked = (html.match(/<tr\b[^>]*\bkmss_href\b/gi) || []).length;
+  const rows = parseRows(html, books, true);
+  if (!rows.length || rows.length !== marked) {
+    throw new store.ExtError('PARSE_FAILED', `OA${ctx}：发现 ${marked} 个单据行标记，仅解析出 ${rows.length} 条`);
   }
   return rows;
 }
@@ -96,33 +130,40 @@ async function fetchDone(opt = {}) {
     const C = Math.max(1, Number(opt.conc || process.env.OA_FETCH_CONC || 4));
     const maxPages = opt.maxPages || MAX_PAGES;
     const all = [];
+    const seen = new Set();
+    const fetchPage = p => page.evaluate(
+      `fetch(${JSON.stringify(LIST + p + '&rowsize=' + ROWSIZE)},{credentials:"include"}).then(r=>{if(!r.ok) throw new Error('HTTP '+r.status); return r.text()})`,
+    );
     let stop = false;
     let req = 0;
     for (let base = 1; base <= maxPages && !stop; base += C) {
       const pages = [];
       for (let p = base; p < base + C && p <= maxPages; p++) pages.push(p);
-      const got = await Promise.all(pages.map((p) => page.evaluate(
-        `fetch(${JSON.stringify(LIST + p + '&rowsize=' + ROWSIZE)},{credentials:"include"}).then(r=>r.text())`,
-      )));
+      const got = await Promise.all(pages.map(fetchPage));
       req += pages.length;
       for (let i = 0; i < pages.length; i++) {
         const p = pages[i];
-        const html = (got[i] && got[i].result && got[i].result.value) || '';
-        if (!html) {
-          if (p === 1) throw new store.ExtError('PARSE_FAILED', 'OA 第 1 页无响应内容（会话或 CDP 异常）');
-          stop = true; break;
+        const rows = parsePage(got[i], p, books);
+        if (rows.length && rows.every(r => seen.has(r.fdId))) {
+          throw new store.ExtError('PARSE_FAILED', `OA已办第${p}页：整页重复，拒绝覆盖`);
         }
-        // 第 1 页必须能确认「已登录且页面正常」，否则不进入抓取
-        if (p === 1) store.assertOaList(html, '已办第1页');
-        const rows = parseRows(html, books);
-        if (!rows.length) {
-          if (p === 1) throw new store.ExtError('EMPTY_UNEXPECTED', 'OA 第 1 页解析出 0 条单据，拒绝覆盖');
-          stop = true; break; // 空页停止（第 2 页起为正常翻页结束）
-        }
+        for (const row of rows) seen.add(row.fdId);
         all.push(...rows);
         log(`page ${p}: +${rows.length}（累计 ${all.length}）`);
-        if (rows.length < ROWSIZE) { stop = true; break; } // 最后一页
+        if (rows.length < ROWSIZE) {
+          // 末页之后的并发请求可能越界，仅检查是否仍有未见过的单据。
+          const more = got.slice(i + 1).some(r => parseRows(r?.result?.value || '', books).some(row => !seen.has(row.fdId)));
+          if (more) throw new store.ExtError('PARSE_FAILED', `OA已办第${p}页：不足一页但后续仍有新记录，拒绝覆盖`);
+          stop = true; break;
+        }
       }
+    }
+    // 显式限页仍按调用方要求截取。默认扫描达到上限时，需区分恰好满页与清单被截断。
+    if (!stop && !opt.maxPages) {
+      const next = maxPages + 1;
+      const extra = parsePage(await fetchPage(next), next, books);
+      req++;
+      if (extra.length) throw new store.ExtError('PARSE_FAILED', `OA已办第${next}页仍有记录，超出 ${maxPages} 页上限，拒绝覆盖`);
     }
     const uniq = dedupeSort(all.filter(isDoneRow));
     // 已办结为 0 时几乎一定是会话/页面异常，不覆盖旧快照

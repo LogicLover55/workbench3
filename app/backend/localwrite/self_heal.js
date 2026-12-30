@@ -39,15 +39,23 @@ async function healYishuiLines(opt = {}) {
   const c = cfg();
   const limit = Math.min(50, Math.max(1, Number(opt.limit) || 20));
   const db = dbm.open(c);
-  let nos = [];
+  const missing = new Set();
   try {
-    nos = db.prepare(`SELECT i.invoice_no FROM invoice i
+    const candidates = db.prepare(`SELECT i.invoice_no FROM invoice i
        WHERE i.collection_status='collected'
          AND i.deductible_cents IS NULL
          AND IFNULL(i.invoice_type,'') NOT IN ('T0','95')
          AND NOT EXISTS (SELECT 1 FROM yishui_invoice_line l WHERE l.inv_no=i.invoice_no)
-       ORDER BY i.id DESC LIMIT ?`).all(limit).map(r => String(r.invoice_no));
+       ORDER BY i.id DESC`).iterate();
+    // 历史票面可能同号多行。只按查询入参去重，明细仍由 ingestLines 按项目和源行处理。
+    for (const row of candidates) {
+      const no = String(row.invoice_no ?? '');
+      if (!no.trim()) continue;
+      missing.add(no);
+      if (missing.size >= limit) break;
+    }
   } finally { try { db.close(); } catch (e) { /* ignore */ } }
+  const nos = [...missing];
   if (!nos.length) return { found: 0, fixed: 0, remaining: 0, invNos: [] };
 
   let r = null, error = null;
@@ -55,14 +63,14 @@ async function healYishuiLines(opt = {}) {
   catch (e) { error = msgOf(e); }
 
   const db2 = dbm.open(c);
-  let remaining = nos.length;
+  let fixed = 0;
   try {
     const ph = nos.map(() => '?').join(',');
-    remaining = Number(db2.prepare(`SELECT COUNT(*) n FROM invoice i
-        WHERE i.invoice_no IN (${ph})
-          AND NOT EXISTS (SELECT 1 FROM yishui_invoice_line l WHERE l.inv_no=i.invoice_no)`).get(...nos).n) || 0;
+    // 复查同一批票号的实际明细。票面行增删不能改变修复数。
+    fixed = db2.prepare(`SELECT DISTINCT inv_no FROM yishui_invoice_line
+        WHERE inv_no IN (${ph})`).all(...nos).length;
   } finally { try { db2.close(); } catch (e) { /* ignore */ } }
-  const fixed = nos.length - remaining;
+  const remaining = nos.length - fixed;
   const out = { found: nos.length, fixed, remaining, invNos: nos.slice(0, 20), lines: (r && r.lines) || 0 };
   if (error) out.error = error;
   if (r && Array.isArray(r.notes) && r.notes.length) out.notes = r.notes.slice(0, 6);
@@ -145,13 +153,21 @@ async function tailHealth(opt = {}) {
   let ps = [], daily = null;
   try {
     ps = db.prepare("SELECT id,status,started_at,finished_at FROM job_run WHERE job_key='post_sync' AND substr(started_at,1,10)=? ORDER BY id").all(day);
-    daily = db.prepare("SELECT status FROM job_run WHERE job_key='daily_sync' AND substr(started_at,1,10)=? ORDER BY id DESC LIMIT 1").get(day) || null;
+    daily = db.prepare("SELECT status,detail_json FROM job_run WHERE job_key='daily_sync' AND substr(started_at,1,10)=? ORDER BY id DESC LIMIT 1").get(day) || null;
   } finally { try { db.close(); } catch (e) { /* ignore */ } }
   if (ps.some(x => x.status === 'ok' || x.status === 'partial')) return { ran: false, reason: '今日收尾链已有成功记录' };
   if (ps.some(x => x.status === 'running')) return { ran: false, reason: '收尾链正在运行' };
   if (!daily || !['ok', 'partial'].includes(String(daily.status))) return { ran: false, reason: `今日 daily_sync 状态 ${daily ? daily.status : '无记录'}，不补跑收尾链` };
+  // 没有收尾记录时按本轮实际成功来源恢复。已有失败收尾不一定来自最后一次同步。
+  let recoveryResults;
+  if (!ps.length && daily.detail_json) {
+    let results;
+    try { results = JSON.parse(daily.detail_json)?.results; } catch (_) { /* 旧记录缺少来源时沿用原行为 */ }
+    if (results?.oa || results?.yishui) recoveryResults = results;
+    else if (results?.ncc && Object.keys(results).length === 1) return { ran: false, reason: '本轮仅 NCC 同步成功，无需收尾' };
+  }
   const prevStatus = ps.length ? ps[ps.length - 1].status : '缺失';
-  const out = await require('./post_sync').run(null);
+  const out = await require('./post_sync').run(null, recoveryResults);
   return { ran: true, prevStatus, status: (out && out.status) || 'ok', warn: (out && out.detail && out.detail.warn) || null };
 }
 
