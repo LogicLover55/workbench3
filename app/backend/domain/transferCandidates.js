@@ -15,51 +15,17 @@
  */
 const path = require('node:path');
 
-const PROJECTS = [
-  { key: 'proj_a', label: '松岭', like: /松岭/ },
-  // 电力竹溪必须排在 proj_b 之前，且 like 必须带【电力】/[电力] 标记（与示例建工「示例客户A竹溪100MW风电项目」区分）
-  { key: 'proj_bdl', label: '电力竹溪', like: /[【[]电力[\]】][^\]】]{0,20}竹溪/ },
-  { key: 'proj_b', label: '竹溪', like: /竹溪/ },
-  { key: 'proj_c', label: '梅园', like: /新岭|梅园/ },
-  // 枫林只认 43MW（490MW 升压站不认）
-  { key: 'proj_e43', label: '枫林43MW', like: /枫林旗泽林43MW|枫林.*43MW/ },
-];
+const { createClassifier } = require('./rules/transferCandidates');
+const classifiers = new WeakMap();
 
-/** 电力板块标记：【电力】（全角）与 [电力]（半角） */
-const DL_MARK = /[【[]电力[\]】]/;
-
-/**
- * 2026-12-20 阶段 7：books.json 里新增的账套自动纳入项目识别（不改代码）。
- * 已有四本保持上面的固定顺序（电力竹溪必须先于竹溪、枫林只认 43MW），新增账套追加在后。
- * 读配置失败（如独立脚本未初始化读模型）时退回静态四本，不拖垮候选生成。
- */
-function extraProjects() {
-  let books = [];
-  try {
-    const cv = require('../app/queries/configView');
-    books = (cv.booksConfig().books) || [];
-  } catch (e) { return []; }
-  const have = new Set(PROJECTS.map(p => p.key));
-  const out = [];
-  for (const b of books) {
-    if (!b || !b.key || have.has(b.key)) continue;
-    const aliases = Array.isArray(b.projectKeys) ? b.projectKeys : [];
-    if (aliases.some(k => have.has(k))) continue;
-    const kws = (Array.isArray(b.keywords) && b.keywords.length ? b.keywords : [b.label]).map(x => String(x || '').trim()).filter(Boolean);
-    if (!kws.length) continue;
-    const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    out.push({ key: b.key, label: b.label || b.key, like: new RegExp(kws.map(esc).join('|')), exclude: Array.isArray(b.exclude) ? b.exclude : [] });
-  }
-  return out;
+// 独立抓取脚本只加载配置，无需初始化查询连接。配置热重载后重新编译。
+function classifier(cfg = require('../app/config').load()) {
+  if (!classifiers.has(cfg)) classifiers.set(cfg, createClassifier(cfg.rules, cfg.books));
+  return classifiers.get(cfg);
 }
 
-function projects() { return PROJECTS.concat(extraProjects()); }
-
-function projectOf(text) {
-  const t = String(text || '');
-  if (DL_MARK.test(t)) return /竹溪/.test(t) ? PROJECTS.find((p) => p.key === 'proj_bdl') : null;
-  return projects().find((p) => !(p.exclude || []).some(x => t.includes(x)) && p.like.test(t)) || null;
-}
+function projects() { return classifier().projects.slice(); }
+function projectOf(text) { return classifier().projectOf(text); }
 
 const numOf = (s) => {
   const t = String(s == null ? '' : s).replace(/[,，\s]/g, '');
@@ -67,10 +33,10 @@ const numOf = (s) => {
 };
 const toCents = (x) => Math.round(Number(x) * 100);
 const yuan = (c) => (c == null ? '' : (c / 100).toFixed(2));
-const isWithdrawn = (t) => /撤回|驳回/.test(String(t || ''));
+const isWithdrawn = t => classifier().patterns.withdrawn.test(String(t || ''));
 
 /** 社保分流表：一行一个项目 */
-function parseSbflRows(tables) {
+function parseSbflRows(tables, rules = classifier()) {
   let rows = tables || [];
   if (Array.isArray(rows) && rows.length && Array.isArray(rows[0]) && typeof rows[0][0] === 'string') rows = [rows];
   const out = [];
@@ -80,7 +46,7 @@ function parseSbflRows(tables) {
       if (!Array.isArray(cells) || cells.length < 5) continue;
       if (numOf(cells[0]) === null) continue;
       const name = String(cells[1] || '').trim();
-      if (!name || /合计|单位名称/.test(name)) continue;
+      if (!name || rules.patterns.socialHeader.test(name)) continue;
       const nums = cells.slice(2).map(numOf);
       if (nums.filter((x) => x !== null).length < 3) continue;
       out.push({
@@ -154,18 +120,11 @@ function bizMonth(x) {
   return null;
 }
 
-const kindOk = (item, x) => {
-  const k = String(x.kinds || '') + String(x.contents || '');
-  if (item.kind === '社保费') return /社保/.test(k);
-  if (item.kind === '工资') return /工资|派遣/.test(k);
-  if (item.kind === '车辆燃油') return /燃油|高速/.test(k);
-  if (item.kind === '车辆租赁') return /租赁/.test(k);
-  if (item.kind === '差旅') return /差旅/.test(k);
-  return true;
-};
+const kindOk = (item, x) => classifier().kindOk(item, x);
 
 /** 精确匹配：项目 + 业务期间 + 金额 + 类别 全一致 */
-function matchExact(item, issued, used) {
+function matchExact(item, issued, used, rules = classifier()) {
+  const { projectOf, kindOk } = rules;
   const p = projectOf(`${item.projectLabel} ${item.projectRowName}`);
   if (!p) return null;
   const hit = issued.find((x) => {
@@ -183,7 +142,8 @@ function matchExact(item, issued, used) {
 }
 
 /** 疑似匹配：同项目同期同类别，已发金额 >= 本次金额但数额不等 → 疑似多期合并转账 */
-function matchSuspect(item, issued, used) {
+function matchSuspect(item, issued, used, rules = classifier()) {
+  const { projectOf, kindOk } = rules;
   const p = projectOf(`${item.projectLabel} ${item.projectRowName}`);
   if (!p) return null;
   const amt = item.amountCents / 100;
@@ -262,6 +222,9 @@ function confidenceOf(it) {
  *   generatedAt    可选，默认本地 sv-SE 时间
  */
 function computeCandidates(opt = {}) {
+  const rules = classifier(opt.cfg);
+  const { patterns, kinds } = rules;
+  const isWithdrawn = title => patterns.withdrawn.test(String(title || ''));
   const done = opt.done || { rows: [] };
   const issued = opt.issued || [];
   const rowsByDoc = opt.rowsByDoc || {};
@@ -272,6 +235,7 @@ function computeCandidates(opt = {}) {
   const skipList = (opt.skipPeriods && opt.skipPeriods.length) ? opt.skipPeriods : ['2026-07'];
   const SKIP = new Set(skipList);
   const problems = Array.isArray(opt.problems) ? [...opt.problems] : [];
+  const projectOf = text => rules.projectOf(text, name => problems.push(`项目归属不唯一，待人工确认：${name}`));
   const used = new Set();
   const raw = [];
   const skipped = [];
@@ -288,7 +252,7 @@ function computeCandidates(opt = {}) {
   for (const d of sbfl) {
     const j = rowsByDoc[d.docNo];
     if (!j) { problems.push(`社保表未抓取 ${d.docNo}`); continue; }
-    const rows = parseSbflRows(j.tables);
+    const rows = parseSbflRows(j.tables, rules);
     const period = (String(d.title).match(/(\d{4}-\d{2})-\d{2}/) || [])[1] || (d.createTime || '').slice(0, 7);
     const unit = (String(d.title).match(/社保分流情况表-(.+?)-\d{4}-\d{2}/) || [])[1] || '';
     const seenP = new Set();
@@ -301,7 +265,7 @@ function computeCandidates(opt = {}) {
         id: `SBFL|${d.docNo}|${p.key}`,
         sourceType: 'SBFL', sourceDoc: d.docNo, sourceUnit: unit, sourceCreate: d.createTime,
         period, project: p.key, projectLabel: p.label, projectRowName: r.name,
-        kind: '社保费',
+        kind: kinds.social.label,
         amountCents: toCents(r.total),
         baseCents: toCents(r.total), taxCents: 0,
         formula: '分流表该行「费用合计」',
@@ -314,16 +278,16 @@ function computeCandidates(opt = {}) {
   // ============ 2/3. 工资单（集团机关 + 示例茗和） ============
   if (opt.manifest) {
     for (const doc of opt.manifest) {
-      const pdfs = (doc.files || []).filter((f) => f.file && /\.pdf$/i.test(f.file) && /工资结算汇总单/.test(f.name || ''));
+      const pdfs = (doc.files || []).filter((f) => f.file && /\.pdf$/i.test(f.file) && patterns.payrollFile.test(f.name || ''));
       for (const f of pdfs) {
         const cacheKey = path.basename(f.file).replace(/\.pdf$/i, '.json');
         const j = payrollByFile[cacheKey];
         if (!j) continue;
-        const isLabor = /茗和/.test(f.name || '');
+        const isLabor = patterns.laborFile.test(f.name || '');
         const mm = (String(doc.docSubject).match(/年(\d{1,2})月份/) || [])[1];
         const period = mm ? `2026-${String(mm).padStart(2, '0')}` : (doc.createTime || '').slice(0, 7);
         for (const row of j.rows || []) {
-          if (!row.unit || /^(金额|序号|岗位工资|人数合计|结算员|合计)$/.test(row.unit)) continue;
+          if (!row.unit || patterns.payrollHeader.test(row.unit)) continue;
           const p = projectOf(row.unit);
           if (!p || row.net == null || row.net === 0) continue;
           const m = Number(period.slice(5));
@@ -337,7 +301,7 @@ function computeCandidates(opt = {}) {
             sourceUnit: isLabor ? '示例茗和（劳务）' : '集团机关',
             sourceCreate: doc.createTime, sourceFile: f.file,
             period, project: p.key, projectLabel: p.label, projectRowName: row.unit,
-            kind: '工资',
+            kind: kinds.salary.label,
             amountCents: charge, baseCents: base, taxCents: tax,
             formula: isLabor ? `实发 ${yuan(base)} × 1.0404 + 个税 ${yuan(tax)}` : '工资单「实发金额」',
             summary: isLabor ? `${p.label}项目${m}月派遣工工资` : `${p.label}项目${m}月工资`,
@@ -374,7 +338,7 @@ function computeCandidates(opt = {}) {
         id: `FUEL|${d.docNo}|${p.key}|${row.plate}`,
         sourceType: 'FUEL', sourceDoc: d.docNo, sourceUnit: `车辆燃油（${qn ? qn + '季度' : '本期'}）`,
         sourceCreate: d.createTime, period, project: p.key, projectLabel: p.label, projectRowName: row.name,
-        kind: '车辆燃油', amountCents: toCents(row.total), baseCents: toCents(row.total), taxCents: 0,
+        kind: kinds.fuel.label, amountCents: toCents(row.total), baseCents: toCents(row.total), taxCents: 0,
         formula: '该车「消费共计」（燃油+ETC）',
         summary: `${p.label}项目${qn ? qn + '季度' : ''}车辆燃油、高速费`,
         depositMonth: qn ? qn * 3 : Number(period.slice(5)),
@@ -398,7 +362,7 @@ function computeCandidates(opt = {}) {
         id: `LEASE|${d.docNo}|${p.key}|${row.mgr}`,
         sourceType: 'LEASE', sourceDoc: d.docNo, sourceUnit: '车辆租赁费汇总',
         sourceCreate: d.createTime, period, project: p.key, projectLabel: p.label, projectRowName: row.name,
-        kind: '车辆租赁', amountCents: toCents(row.total), baseCents: toCents(row.total), taxCents: 0,
+        kind: kinds.lease.label, amountCents: toCents(row.total), baseCents: toCents(row.total), taxCents: 0,
         formula: '该行「金额」',
         summary: `${p.label}项目车辆租赁费`,
         depositMonth: Number(period.slice(5)),
@@ -411,9 +375,9 @@ function computeCandidates(opt = {}) {
   const travel = (done.rows || [])
     .filter((r) => /^CLFYBX\(YS\)/.test(r.docNo) && (r.createTime || '') >= since && !isWithdrawn(r.title));
   for (const d of travel) {
-    const m = String(d.title).match(/-([^-\d]+(?:部|机关|中心|分公司)(?:\([^)]*\))?)-([\d,\.]+)元/);
+    const m = String(d.title).match(patterns.travelTitle);
     const dept = m ? m[1] : '';
-    if (!/部|机关/.test(dept) || /松岭|竹溪|新岭|梅园|枫林/.test(dept)) continue;
+    if (!patterns.travelDepartment.test(dept) || patterns.travelProject.test(dept) || rules.matches(dept).length) continue;
     const amt = m ? numOf(m[2]) : null;
     if (amt == null) continue;
     const period = (d.createTime || '').slice(0, 7);
@@ -421,7 +385,7 @@ function computeCandidates(opt = {}) {
       id: `TRAVEL|${d.docNo}`,
       sourceType: 'TRAVEL', sourceDoc: d.docNo, sourceUnit: dept,
       sourceCreate: d.createTime, period, project: null, projectLabel: '待确认',
-      projectRowName: dept, kind: '差旅',
+      projectRowName: dept, kind: kinds.travel.label,
       amountCents: toCents(amt), baseCents: toCents(amt), taxCents: 0,
       formula: '报销单总额（项目归属需看单据成本部门，待人工确认）',
       summary: `${dept}差旅费转项目`,
@@ -445,7 +409,7 @@ function computeCandidates(opt = {}) {
         id: `XCC|${d.docNo}|${p.key}|${idx}`,
         sourceType: 'XCC', sourceDoc: d.docNo, sourceUnit: '携程对公差旅',
         sourceCreate: d.createTime, period, project: p.key, projectLabel: p.label, projectRowName: row.unit,
-        kind: '差旅',
+        kind: kinds.travel.label,
         amountCents: toCents(row.total), baseCents: toCents(row.total), taxCents: 0,
         formula: '携程分摊表该行「合计」（酒店+高铁+飞机）',
         summary: `${p.label}项目${m}月携程差旅费`,
@@ -456,8 +420,8 @@ function computeCandidates(opt = {}) {
   }
 
   // ---- 已发起匹配：先全量精确匹配，剩下的再做疑似匹配 ----
-  for (const it of raw) it.alreadyIssued = matchExact(it, issued, used);
-  for (const it of raw) if (!it.alreadyIssued) it.alreadyIssued = matchSuspect(it, issued, used);
+  for (const it of raw) it.alreadyIssued = matchExact(it, issued, used, rules);
+  for (const it of raw) if (!it.alreadyIssued) it.alreadyIssued = matchSuspect(it, issued, used, rules);
   applyOverrides(raw, overrides);
 
   const items = raw;
@@ -466,7 +430,7 @@ function computeCandidates(opt = {}) {
     since,
     skipPeriods: [...SKIP],
     sources: ['社保分流表 SBFL', '工资单（集团机关/示例茗和）', '车辆燃油 CLRYJGSFTJB', '车辆租赁 CLZLFYHZ', '差旅报销单 CLFYBX', '携程对公差旅 XCCLRZBX'],
-    projectScope: projects().map((p) => p.label),
+    projectScope: rules.projects.map((p) => p.label),
     counts: {
       items: items.length,
       pending: items.filter((x) => !x.alreadyIssued).length,
@@ -521,7 +485,9 @@ function renderPreviewMd(out) {
 }
 
 module.exports = {
-  PROJECTS, projects, DL_MARK, projectOf, numOf, toCents, yuan, isWithdrawn,
+  get PROJECTS() { return classifier().configured.slice(); },
+  get DL_MARK() { return classifier().marker; },
+  projects, projectOf, numOf, toCents, yuan, isWithdrawn,
   parseSbflRows, parseFuelRows, parseLeaseRows, QMAP, bizMonth, kindOk,
   matchExact, matchSuspect, applyOverrides, CONF_KEYS, confidenceOf,
   computeCandidates, renderPreviewMd,

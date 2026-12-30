@@ -41,7 +41,7 @@ test('终态取自元数据，免流程是终态子集，未知状态不吞掉�
 
 // 只提供本组用到的合成行。查询运行时和 P4 共用同一个只读替身，不创建 SQLite 连接。
 function fixture({ manual = [], amounts = [null], allocations = [], shared = false, posted = false, advisory = false,
-  processType = R.status.processTypeKeys.report, stored = [] } = {}) {
+  processType = R.status.processTypeKeys.report, stored = [], drafts = [], binds = [] } = {}) {
   const docs = amounts.map((amount, i) => ({
     id: i + 1, doc_no: 'TEST-' + (i + 1), project: 'demo', process_type: processType, title: 'Demo',
     business_scope: R.status.inScopeCode, needs_invoice_final: 1, business_date: '2026-01-01',
@@ -58,6 +58,8 @@ function fixture({ manual = [], amounts = [null], allocations = [], shared = fal
     source_type: posted ? R.exceptions.derive.yishuiSourceType : null,
   }] : [];
   function rows(sql) {
+    if (/FROM v3_voucher_draft\b/.test(sql)) return drafts;
+    if (/FROM v3_voucher_bind_active\b/.test(sql)) return binds;
     if (/FROM v3_exception_item\b/.test(sql)) return stored;
     if (/FROM v3_oa_document\b/.test(sql)) return docs;
     if (/FROM v3_manual_decision/.test(sql) && /manual_no_action/.test(sql)) {
@@ -99,6 +101,27 @@ function fixture({ manual = [], amounts = [null], allocations = [], shared = fal
 }
 
 test.afterEach(() => { runtime.close(); readModel.resetModel(); });
+
+test('两套读模型对合并草稿主从单使用相同历史、活动状态和绑定次数，作废不产生不平告警', () => {
+  const merged = { oa_id: 1, oa_ids: '[1,2,2]', book: 'demo' };
+  const drafts = [
+    { ...merged, id: 1, status: 'entered', total_debit_cents: 100, total_credit_cents: 100 },
+    { ...merged, id: 2, status: 'cancelled', total_debit_cents: 100, total_credit_cents: 0 },
+    { ...merged, id: 3, status: 'confirmed', total_debit_cents: 50, total_credit_cents: 50 },
+  ];
+  const { model } = fixture({ amounts: [50, 50], drafts, binds: [merged] });
+  for (const id of [1, 2]) {
+    const { voucher } = sm.ctxOf(id);
+    assert.equal(voucher.draftStatus, 'entered');
+    assert.equal(voucher.activeDraftStatus, 'confirmed');
+    assert.equal(voucher.boundCount, 1);
+    assert.equal(model.draftByOa.get(id).id, 1);
+    const bound = model.docState.get(id).closure.checks.find(c => c.key === 'voucher_bound');
+    assert.equal(bound.detail.draftStatus, voucher.draftStatus);
+    assert.equal(bound.detail.boundCount, voucher.boundCount);
+  }
+  assert.equal(model.reasons.get('voucher_unbalanced')?.size || 0, 0);
+});
 
 test('人工结单保留原始证据并清空单据待办原因，移除人工决定后恢复金额阻断', () => {
   const { model, chain, audit } = fixture({ manual: [1] });

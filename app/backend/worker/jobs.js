@@ -21,6 +21,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const dbm = require('../repo/db');
+const { defaultBook } = require('../domain/rules/bookScope');
 
 const BACKUP_KEEP_DAYS = 14;
 
@@ -261,7 +262,7 @@ async function runWeeklyConsistency(cfg) {
  *  置 skipped + detail.reason，健康条照常由 sourceHealth 提示会话过期。
  */
 const NCC_KEEPALIVE_AFTER_MIN = 6 * 60;
-async function runNccSessionKeepalive() {
+async function runNccSessionKeepalive(cfg) {
   const sess = require('../ops/ncc-session');
   const before = sess.sessionInfo();
   if (before.exists && before.ageMin != null && before.ageMin < NCC_KEEPALIVE_AFTER_MIN) {
@@ -270,15 +271,15 @@ async function runNccSessionKeepalive() {
       detail: { refreshed: false, reason: `会话仍新鲜（${before.ageMin} 分钟 < ${NCC_KEEPALIVE_AFTER_MIN} 分钟），无需重借`, ageMin: before.ageMin },
     };
   }
-  let defBook = 'proj_a';
-  try { defBook = require('../app/queries/configView').defaultBook() || 'proj_a'; } catch (e) { /* 取不到配置时退回松岭 */ }
+  const defBook = defaultBook(cfg.books);
+  if (!defBook) return { status: 'skipped', detail: { refreshed: false, reason: '没有启用的默认账簿' } };
   const r = await sess.refresh({ book: defBook, timeoutMs: 30000 });
   const after = r.info || sess.sessionInfo();
   if (!r.ok) {
     return {
       status: 'skipped',
       detail: {
-        refreshed: false, ok: false, book: r.book || 'proj_a', ms: r.ms != null ? r.ms : null,
+        refreshed: false, ok: false, book: r.book || defBook, ms: r.ms != null ? r.ms : null,
         ageMinBefore: before.ageMin != null ? before.ageMin : null,
         reason: `重借未成功（Chrome/NCC 会话不在线属常态）：${String(r.log || r.reason || '').slice(0, 300)}`,
       },
@@ -287,7 +288,7 @@ async function runNccSessionKeepalive() {
   return {
     status: 'ok',
     detail: {
-      refreshed: true, book: r.book || 'proj_a', ms: r.ms != null ? r.ms : null,
+      refreshed: true, book: r.book || defBook, ms: r.ms != null ? r.ms : null,
       ageMinBefore: before.ageMin != null ? before.ageMin : null,
       ageMinAfter: after.ageMin != null ? after.ageMin : null,
     },
@@ -377,6 +378,15 @@ function runPrecheckChild(cfg, ids, timeoutMs) {
   });
 }
 
+/** 仅预演需要生成草稿的单据。凭证待办组还包含已有草稿、等待录入的单据。 */
+function pendingVoucherDocs(db, cfg) {
+  const status = cfg.rules.status;
+  const [state, action] = status.flow.voucherAbsent;
+  return db.prepare(`SELECT id, doc_no FROM v3_oa_document
+    WHERE business_scope=? AND processing_status=? AND next_action=?
+    ORDER BY id`).all(status.inScopeCode, state, action);
+}
+
 async function runVoucherPrecheck(cfg) {
   const t0 = Date.now();
   const sandboxAbs = path.join(cfg.root, PRECHECK_SANDBOX_REL);
@@ -388,9 +398,7 @@ async function runVoucherPrecheck(cfg) {
   let db = null;
   try {
     db = dbm.open(cfg, { write: false });
-    docs = db.prepare(`SELECT id, doc_no FROM v3_oa_document
-      WHERE business_scope='in_scope' AND processing_status='waiting_voucher' AND next_action='generate_voucher'
-      ORDER BY id`).all();
+    docs = pendingVoucherDocs(db, cfg);
     try {
       db.exec(`VACUUM INTO '${sandboxAbs.replace(/'/g, "''")}'`);
     } catch (e) {
@@ -645,4 +653,4 @@ async function execute(jobKey, cfg) {
   return { status: r.status || 'ok', warn: r.warn || null, detail: r.detail || null };
 }
 
-module.exports = { JOBS, execute, lastMonthPeriod, BACKUP_KEEP_DAYS };
+module.exports = { JOBS, execute, lastMonthPeriod, pendingVoucherDocs, BACKUP_KEEP_DAYS };

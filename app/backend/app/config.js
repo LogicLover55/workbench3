@@ -34,6 +34,7 @@ const RULE_FILES = {
   yishuiStatus: 'rules/yishui-status.json',
   yishuiProjects: 'rules/yishui-projects.json',
   financeBoard: 'rules/finance-board.json',
+  dashboard: 'rules/dashboard.json',
   invoiceBuyer: 'rules/invoice-buyer.json',
   processTypes: 'rules/process-types.json',
   status: 'rules/status.json',
@@ -60,6 +61,7 @@ const RULE_FILES = {
   labels: 'rules/labels.json',
   // 2026-12-04 P10 §2.2：待发转账的项目识别词典（示例建工四账簿 / 合作方甲 / 电力板块 / 机关 / 噪声）
   transferBoards: 'rules/transfer-boards.json',
+  transferCandidates: 'rules/transfer-candidates.json',
   // 2026-12-05：资金计划 → 委托付款申请（OA 草稿）字段口径
   entrustPay: 'rules/entrust-pay.json',
   // 2026-12-08：「我」= 登录使用者（OA 单据归类「我发起的 / 我接收的」用）

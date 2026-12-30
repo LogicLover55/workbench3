@@ -33,13 +33,15 @@
     {
       "key": "yishuiStatus",
       "file": "rules/yishui-status.json",
-      "title": "易税状态码与已提交集合（D3）",
+      "title": "易税状态码、采集、抵扣与已提交集合（D3）",
       "domain": "发票",
       "loader": "config",
       "tests": [
-        "tests/frontend/p4t_third.test.js"
+        "tests/frontend/p4t_third.test.js",
+        "tests/rules/config.test.js",
+        "tests/rules/uploadQueue.test.js"
       ],
-      "note": "唯一来源；已提交=[10,15,20]"
+      "note": "已提交为 10、15、20。已采集按 collected 判定，自动算抵扣额仅限 canDeduct 中的已保存或已采集待提交阶段。"
     },
     {
       "key": "invoiceBuyer",
@@ -79,6 +81,15 @@
       "note": "看板和辅助余额抓取共用职工借款与应付明细科目，结算额按科目前缀和名称筛选，追加成本不得重复统计。"
     },
     {
+      "key": "dashboard",
+      "file": "rules/dashboard.json",
+      "title": "驾驶舱末级科目与借贷方向",
+      "domain": "结算",
+      "loader": "config",
+      "tests": ["tests/rules/config.test.js", "tests/rules/dashboard.test.js"],
+      "note": "驾驶舱卡片与下钻共用同一批末级余额行和方向。累计范围从首个有数据期间至 asOf，收、付和资金头寸使用各自前缀。"
+    },
+    {
       "key": "status",
       "file": "rules/status.json",
       "title": "单据状态与分组（含 done 组 / exemptStates）",
@@ -87,11 +98,13 @@
       "tests": [
         "tests/frontend/p4t_third.test.js",
         "tests/rules/statusViews.test.js",
+        "tests/rules/draftSelection.test.js",
         "tests/frontend/statusPresentation.test.js",
         "tests/rules/config.test.js",
-        "tests/rules/financeBoard.test.js"
+        "tests/rules/financeBoard.test.js",
+        "tests/rules/workerBook.test.js"
       ],
-      "note": "closed/not_applicable/no_action 的 group=done（前端「需处理」统一守卫与后端 workbench/p4 聚合据此判定）；exemptStates=免票免流程状态"
+      "note": "group=done 表示已终结，exemptStates 表示免流程。凭证预演只查 flow.voucherAbsent 指定的状态和动作，凭证待办另用 todoGroups。草稿按 draftRank 分别选历史最高阶段和本轮活动阶段，同分取先读记录。活动阶段来自 draftPendingStatuses 和 draftExportedStatus，作废状态为 draftCancelledStatus。"
     },
     {
       "key": "closure",
@@ -320,9 +333,19 @@
       "loader": "config",
       "tests": [
         "tests/rules/transferBoards.test.js",
+        "tests/rules/transferCandidates.test.js",
         "tests/fixes/stage7_new_book_20261220.test.js"
       ],
       "note": "待发转账项目词典（示例建工四账簿 / 合作方甲 / 电力板块 / 机关 / 噪声）"
+    },
+    {
+      "key": "transferCandidates",
+      "file": "rules/transfer-candidates.json",
+      "title": "转账源表项目与已发类别匹配",
+      "domain": "转账",
+      "loader": "config",
+      "tests": ["tests/rules/config.test.js", "tests/rules/transferCandidates.test.js"],
+      "note": "候选项目与开账主体分开。按 transferBoards.powerMark 先判主体，同名项目不得跨主体匹配。复用账簿别名和排除词，多项目命中留待核对。"
     },
     {
       "key": "entrustPay",

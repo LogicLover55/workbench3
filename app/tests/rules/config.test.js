@@ -3,9 +3,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { load, ConfigError } = require('../../backend/app/config');
 const { books } = require('../../backend/app/configValidators/core');
-const { p2StatusExempt, p2OaAmount, p2VoucherTodo } = require('../../backend/app/configValidators/oa');
-const { p2Tolerance, p2FinanceBoard, p2Exceptions } = require('../../backend/app/configValidators/finance');
-const { p2D2, p2YishuiProjects } = require('../../backend/app/configValidators/invoice');
+const { p2StatusExempt, p2OaAmount, p2VoucherTodo, p2VoucherPrecheck, p2DraftSelection, p2TransferCandidates } = require('../../backend/app/configValidators/oa');
+const { p2Tolerance, p2FinanceBoard, p2Exceptions, p2Dashboard } = require('../../backend/app/configValidators/finance');
+const { p2D2, p2D3, p2YishuiProjects } = require('../../backend/app/configValidators/invoice');
 const { p2LeafSideRule } = require('../../backend/app/configValidators/voucher');
 
 function bad(validate, cfg, pattern) {
@@ -15,6 +15,19 @@ function bad(validate, cfg, pattern) {
 test('公开配置可直接校验，规则深层对象只读', () => {
   const cfg = load({ fresh: true });
   assert.ok(Object.isFrozen(cfg.rules.oaAmount.kinds.list[0].match));
+});
+
+test('易税自动采集与抵扣分别按已登记阶段选择，不得将已提交票重新计算', () => {
+  const { yishuiStatuses } = require('../../backend/domain/rules/labels');
+  const { rules } = load();
+  const expected = { collected: ['05', '10', '15', '18', '20', '25'], canDeduct: ['01', '05'] };
+  for (const [key, codes] of Object.entries(expected)) {
+    assert.deepEqual(yishuiStatuses(key, rules), codes);
+    for (const invalid of [[], null, ['99', ...codes.slice(1)], [codes[1], ...codes.slice(1)], ['19', ...codes.slice(1)]]) {
+      const yishuiStatus = { ...rules.yishuiStatus, [key]: invalid };
+      bad(p2D3, { rules: { ...rules, yishuiStatus } }, new RegExp(key));
+    }
+  }
 });
 
 test('携程单号规则不能误用脱敏 ID 或匹配任意流程', () => {
@@ -110,6 +123,60 @@ test('累计占用异常不能随单据闭环而消失', () => {
   const exceptions = structuredClone(load().rules.exceptions);
   exceptions.types.oa_voucher_over_alloc.alertAfterClosure = false;
   bad(p2Exceptions, { rules: { exceptions } }, /累计超占/);
+});
+
+test('驾驶舱拒绝缺项、错误方向和单组及成本合计内的前缀重叠', () => {
+  for (const mutate of [
+    a => { delete a.funds; }, a => { a.paid.direction = 'debit'; },
+    a => { a.received.prefixes = []; }, a => { a.taxPayable.prefixes = ['10%']; },
+    a => { a.expense.prefixes = ['55', '5501']; },
+    a => { a.taxSurcharge.prefixes = [a.cost.prefixes[0] + '01']; },
+  ]) {
+    const dashboard = structuredClone(load().rules.dashboard);
+    mutate(dashboard.accounts);
+    bad(p2Dashboard, { rules: { dashboard } }, /dashboard/);
+  }
+});
+
+test('转账候选拒绝无效正则、空匹配、同主体重复项目和类别冲突', () => {
+  for (const mutate of [
+    s => { s.projects[0].pattern = '['; }, s => { s.patterns.withdrawn = '.*'; },
+    s => { s.projects.push({ ...s.projects[0], key: 'other' }); },
+    s => { s.projects[0].powerOnly = 'yes'; },
+    s => { s.kinds.fuel.label = s.kinds.social.label; },
+    s => { s.kinds.salary.pattern = ''; },
+  ]) {
+    const { rules, books } = load();
+    const transferCandidates = structuredClone(rules.transferCandidates);
+    mutate(transferCandidates);
+    bad(p2TransferCandidates, { books, rules: { ...rules, transferCandidates } }, /transfer-candidates/);
+  }
+});
+
+test('凭证预演必须是待生成状态和已登记的可执行动作，不得取待录入状态', () => {
+  const s = load().rules.status;
+  const [state, action] = s.flow.voucherAbsent;
+  for (const pair of [null, [state], [state, null], [state, 'none'], [state, 'unregistered'],
+    ['missing', action], [s.flow.draftNotBound[0], action], [state, s.flow.draftNotExported[1]]]) {
+    const status = { ...s, flow: { ...s.flow, voucherAbsent: pair } };
+    bad(p2VoucherPrecheck, { rules: { status } }, /voucherAbsent/);
+  }
+});
+
+test('草稿优先级须覆盖各阶段，已入账、取消状态不能进入本轮活动集合', () => {
+  const { rules } = load();
+  for (const change of [
+    s => { delete s.draftRank[s.draftExportedStatus]; },
+    s => { s.draftRank[s.draftCancelledStatus] = -1; },
+    s => { s.draftRank[s.draftExportedStatus] = 0; },
+    s => { s.draftPendingStatuses.push(s.draftCancelledStatus); },
+    s => { s.draftPendingStatuses.push(rules.closure.postedDraftStatus); },
+    s => { s.draftPendingStatuses = []; },
+  ]) {
+    const status = structuredClone(rules.status);
+    change(status);
+    bad(p2DraftSelection, { rules: { ...rules, status } }, /draftRank/);
+  }
 });
 
 test('凭证待办必须唯一分组且只含可操作状态', () => {

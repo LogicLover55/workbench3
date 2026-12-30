@@ -19,6 +19,7 @@
  */
 const { all } = require('../support/db');
 const refs = require('./refService');
+const { contextBook } = require('../../../domain/rules/bookScope');
 
 const LABEL = { counterparty: '客商', person: '人员', team: '班组', project: '项目' };
 const KINDS = ['counterparty', 'person', 'team', 'project'];
@@ -26,7 +27,7 @@ const KINDS = ['counterparty', 'person', 'team', 'project'];
 /**
  * 收集待写入草稿里用到的辅助值：Map<'book|kind|name', {book,kind,name,drafts[],subjects[]}>
  *
- * 2026-11-23 修：以前 key 不带 book，且 scan 里 `opt.book || 'proj_a'` 兜底，
+ * 2026-11-23 修：以前 key 不带 book，且 scan 里用一个固定账簿兜底，
  * 「全部账簿」（book 传空）时整批都被当成松岭去查 —— 梅园草稿里的「示例人员」根本不在扫描范围内，
  * 体检因此「抓不到」。现在每项带自己的账簿，按各自账簿的组织去查 NCC。
  */
@@ -64,21 +65,27 @@ function collect(opt = {}) {
  * @returns {{items:Array, summary:{ok:number,no_exact:number,not_found:number,session:number,local_only:number,unknown:number}, scannedAt:string}}
  */
 function scan(opt = {}) {
-  let items = Array.isArray(opt.names) && opt.names.length
+  const registry = require('../support/config').booksConfig();
+  const named = Array.isArray(opt.names) && opt.names.length > 0;
+  const selected = opt.book == null || opt.book === '' ? null : contextBook(registry, opt.book);
+  if (opt.book != null && opt.book !== '' && !selected) {
+    throw Object.assign(new Error('指定账簿未启用'), { code: 'PARAM_INVALID' });
+  }
+  let items = named
     ? opt.names.map(x => ({
-      book: x.book || opt.book || null,
+      book: x.book == null || x.book === '' ? selected || contextBook(registry) : x.book,
       kind: x.kind, name: String(x.name || '').trim(), drafts: x.drafts || [], subjects: [],
     }))
-    : collect(opt);
+    : collect({ ...opt, book: selected });
   // 「项目」辅助（0010）是簿级固定值：不管当前草稿用到没用到，都顺手验一次。
   // 竹溪那本 2026-11-17 实测在 NCC 项目档案里查不到（books.json 的名字与档案不符），
   // 等到某张单子用到项目辅助才发现就晚了。
   // book 为空（全部账簿）时，按本次扫到的草稿所属账簿逐本各验一次。
-  const booksToCheck = opt.book
-    ? [opt.book]
+  const booksToCheck = selected
+    ? [selected]
     : [...new Set(items.map(x => x.book).filter(Boolean))];
   for (const bk of booksToCheck) {
-    if (items.some(x => x.kind === 'project' && (x.book || opt.book) === bk)) continue;
+    if (contextBook(registry, bk) !== bk || items.some(x => x.kind === 'project' && x.book === bk)) continue;
     const pn = refs.projectNameOf(bk);
     if (pn) items = items.concat([{ book: bk, kind: 'project', name: pn, drafts: ['（账簿默认）'], subjects: [] }]);
   }
@@ -89,11 +96,18 @@ function scan(opt = {}) {
   const out = [];
   for (const it of items) {
     // 每项用自己的账簿查（人员/客商参照按业务单元做数据权限过滤，用错账簿的组织会 0 条）
-    const book = it.book || opt.book || 'proj_a';
+    const book = it.book;
     const row = {
       book, kind: it.kind, kindLabel: LABEL[it.kind] || it.kind, name: it.name,
       drafts: it.drafts || [], subjects: it.subjects || [], status: 'ok', candidates: [], hit: null, note: '',
     };
+    // 账簿缺失的历史草稿不借用其他组织的档案。只有手工列名且未指定账簿时才使用查询默认值。
+    if (!book || contextBook(registry, book) !== book || (selected && selected !== book)) {
+      row.status = 'unknown';
+      row.note = '账簿缺失、未启用或与查询范围不一致，已跳过档案查询';
+      out.push(row);
+      continue;
+    }
     if (it.kind === 'team') {
       // 班组是 NCC 自定义档案（defdoc），参照接口目前拿不到数据（试了 DefdocGridRef/UserdefGridRef 都返空），
       // 只能看本地缓存里有没有 —— 有就是之前成功挂过，没有也不代表档案不存在，别误报。
